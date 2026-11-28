@@ -13,6 +13,11 @@ commit `e646796`: STM32H723ZG at 550 MHz, FreeRTOS, lwIP Ethernet, USB CDC,
 
 ## Docs
 
+- `docs/DEVELOPER_GUIDE.md`: how the firmware is built and how to add your
+  own code (tasks, memory, interrupts, console, the CAN driver API).
+- `docs/n2k-bring-up-notes.md`: measured bench results, phase by phase.
+- `docs/n2k-ecosystem.md`: the open-source NMEA 2000 libraries and tools we
+  build on (checked), and how they fit together.
 - `docs/NMEA2000_NODE_KICKOFF.md`: goals, design notes and the phase plan.
 - `docs/bring-up-notes.md`, `docs/peripheral-roadmap.md`: carried over from
   the blinky template; they describe the template's bring-up.
