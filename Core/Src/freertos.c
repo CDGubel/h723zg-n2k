@@ -32,6 +32,9 @@
 #include "lwip/ip4_addr.h"
 #include <stdarg.h>
 #include <stdio.h>
+#include "console.h"
+#include "can_bus.h"
+#include "can_loopback.h"
 
 /* USER CODE END Includes */
 
@@ -79,7 +82,7 @@ const osThreadAttr_t defaultTask_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
-static void rt_printf(const char *fmt, ...);
+/* rt_printf() is declared in console.h so App/ modules can use it. */
 void StartBlinkTask(void *argument);
 
 /* USER CODE END FunctionPrototypes */
@@ -177,6 +180,18 @@ void StartDefaultTask(void *argument)
 
   (void)argument;
 
+  /* Phase 1: FDCAN1 internal loopback. Started from this task (not from
+   * MX_FREERTOS_Init) so the RX interrupt can never fire before the
+   * scheduler runs, and so a failure can be printed. */
+  if (can_bus_start() == 0)
+  {
+    can_loopback_start();
+  }
+  else
+  {
+    rt_printf("FDCAN1: can_bus_start() failed -- loopback test not started\r\n");
+  }
+
   /* Infinite loop */
   for(;;)
   {
@@ -224,7 +239,7 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
   *         Locking inside _write() would still let two tasks interleave
   *         mid-line, so the mutex has to wrap the whole call.
   */
-static void rt_printf(const char *fmt, ...)
+void rt_printf(const char *fmt, ...)
 {
   va_list args;
   int locked = (printMutex != NULL) &&

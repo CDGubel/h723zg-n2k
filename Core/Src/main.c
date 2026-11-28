@@ -20,7 +20,9 @@
 #include "main.h"
 #include "FreeRTOS.h"
 #include "cmsis_os2.h"
+#include "fdcan.h"
 #include "lwip.h"
+#include "tim.h"
 #include "usb_device.h"
 #include "gpio.h"
 
@@ -110,6 +112,8 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  MX_FDCAN1_Init();
+  MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
   bench_cache();
   setvbuf(stdout, NULL, _IONBF, 0);
