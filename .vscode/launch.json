@@ -1,0 +1,37 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug (ST-LINK)",
+            "type": "cortex-debug",
+            "request": "launch",
+            "servertype": "stlink",
+            "cwd": "${workspaceFolder}",
+            "executable": "${workspaceFolder}/build/Debug/h723zg-n2k.elf",
+            "device": "STM32H723ZG",
+            "interface": "swd",
+            "runToEntryPoint": "main",
+            "serverpath": "C:/ST/STM32CubeCLT_1.22.0/STLink-gdb-server/bin/ST-LINK_gdbserver.exe",
+            "stm32cubeprogrammer": "C:/ST/STM32CubeCLT_1.22.0/STM32CubeProgrammer/bin",
+            "gdbPath": "C:/ST/STM32CubeCLT_1.22.0/GNU-tools-for-STM32/bin/arm-none-eabi-gdb.exe",
+            "svdFile": "C:/ST/STM32CubeCLT_1.22.0/STMicroelectronics_CMSIS_SVD/STM32H723.svd",
+            "showDevDebugOutput": "none",
+            "preLaunchTask": "Build Debug"
+        },
+        {
+            "name": "Attach (ST-LINK)",
+            "type": "cortex-debug",
+            "request": "attach",
+            "servertype": "stlink",
+            "cwd": "${workspaceFolder}",
+            "executable": "${workspaceFolder}/build/Debug/h723zg-n2k.elf",
+            "device": "STM32H723ZG",
+            "interface": "swd",
+            "serverpath": "C:/ST/STM32CubeCLT_1.22.0/STLink-gdb-server/bin/ST-LINK_gdbserver.exe",
+            "stm32cubeprogrammer": "C:/ST/STM32CubeCLT_1.22.0/STM32CubeProgrammer/bin",
+            "gdbPath": "C:/ST/STM32CubeCLT_1.22.0/GNU-tools-for-STM32/bin/arm-none-eabi-gdb.exe",
+            "svdFile": "C:/ST/STM32CubeCLT_1.22.0/STMicroelectronics_CMSIS_SVD/STM32H723.svd",
+            "showDevDebugOutput": "none"
+        }
+    ]
+}

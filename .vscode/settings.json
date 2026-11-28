@@ -1,0 +1,32 @@
+{
+    // --- toolchain (CubeCLT) ---
+    "cortex-debug.armToolchainPath": "C:/ST/STM32CubeCLT_1.22.0/GNU-tools-for-STM32/bin",
+    "cortex-debug.gdbPath": "C:/ST/STM32CubeCLT_1.22.0/GNU-tools-for-STM32/bin/arm-none-eabi-gdb.exe",
+
+    // --- CMake Tools: use the presets CubeMX generated, don't invent its own kits ---
+    "cmake.useCMakePresets": "always",
+    "cmake.configureOnOpen": false,
+
+    // --- IntelliSense: cpptools only, fed by compile_commands.json ---
+    "C_Cpp.default.compileCommands": "${workspaceFolder}/build/Debug/compile_commands.json",
+    "C_Cpp.default.cStandard": "c11",
+    "C_Cpp.default.intelliSenseMode": "gcc-arm",
+
+    // --- serial monitor defaults for the ST-LINK VCP ---
+    "serialMonitor.defaultBaudRate": 115200,
+    "serialMonitor.lineEnding": "CRLF",
+
+    // --- keep the HAL tree out of search results and file watching ---
+    "search.exclude": {
+        "**/build": true,
+        "**/Drivers/STM32H7xx_HAL_Driver": true,
+        "**/Drivers/CMSIS": true
+    },
+    "files.watcherExclude": {
+        "**/build/**": true,
+        "**/Drivers/**": true
+    },
+    "files.associations": {
+        "*.ld": "linkerscript"
+    }
+}

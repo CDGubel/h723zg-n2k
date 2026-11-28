@@ -1,0 +1,33 @@
+# --- build output ---
+build/
+Debug/
+Release/
+cmake-build-*/
+*.elf
+*.bin
+*.hex
+*.map
+*.list
+*.su
+*.o
+*.d
+
+# --- CubeMX / CubeIDE scratch ---
+.mxproject
+*.ioc.bak
+.settings/
+.cproject
+.project
+Drivers/CMSIS/Documentation/
+
+# --- editor ---
+.vscode/ipch/
+compile_commands.json
+.cache/
+
+# --- editor/agent scratch ---
+.kilo/
+
+# debug logs
+gdbClient_log.txt
+stlinkgdbserver_log.txt

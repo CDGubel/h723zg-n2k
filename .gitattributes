@@ -1,0 +1,4 @@
+# CubeMX and the ST HAL are written with LF endings. Disable git's CRLF
+# conversion entirely so files stay byte-for-byte as generated -- otherwise
+# every regeneration produces spurious whole-file diffs.
+* -text
