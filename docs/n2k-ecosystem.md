@@ -122,9 +122,19 @@ Verified on this PC on 2026-11-28 (project `n2k-pc-tools`):
 - both PCAN adapters visible to python-can (`PCAN_USBBUS1` PCAN-USB FD,
   `PCAN_USBBUS2` PCAN-USB).
 
-Two things it does that need care (details in the `n2k-pc-tools` README):
-it saves claimed addresses in `%USERPROFILE%\.nmea2000\`, and its python-can
-client sends ISO Requests from source address 0 after connecting.
+Also verified on 2026-11-28, on a real bus between the two PCAN adapters
+(stage 2 of `n2k-pc-tools`): a PC node claiming an address and sending
+Vessel Heading and Temperature, decoded live by the other adapter, with 0
+error frames.
+
+Things it does that need care (details in the `n2k-pc-tools` README):
+- it saves claimed addresses in `%USERPROFILE%\.nmea2000\`;
+- its python-can client sends ISO Requests from source address 0 after
+  connecting (three, 2 s apart);
+- it does not remember the unique number (it saves `unique_number` but reads
+  `uniqueNumber`), so the PC node sets it explicitly;
+- its default manufacturer code 999 is not unused (see section 6);
+- `nmea2000-cli decode --file` decodes but prints nothing.
 
 ### Not used
 
@@ -158,9 +168,15 @@ a PCAN capture of the same traffic should decode identically.
 - **Certification** only matters for selling or marketing a product as
   "NMEA 2000 certified" (and using the logo). Building and running your own
   nodes needs none. Never describe this project as certified.
-- **Manufacturer code** in the NAME: use the code for experimental or
-  unregistered devices (the Python library defaults to 999, which it
-  describes as nonexistent). Never use a real manufacturer's code.
+- **Manufacturer code** in the NAME: **this project uses 2046**, on the
+  board and on the PC (decided 2026-11-28). The Python library's default,
+  999, which it calls nonexistent, is decoded by canboat as "Signal K".
+  canboat lists no manufacturer for 2046, and ttlappalainen/NMEA2000 uses
+  2046 in its examples. Never use a real manufacturer's code.
+- **Unique number** in the NAME: each node needs its own. The PC test node
+  in `n2k-pc-tools` uses 1 (NAME `0xC0338200FFC00001`), so the board must use
+  a different one, and keep it fixed so its NAME does not change between
+  power-ups.
 - **Isolation**: the SN65HVD230 module and the TLE9252V on the CAN FD Click
   are **not isolated**. On a boat, use an isolated transceiver (ISO1050,
   ADM3053, or a transceiver behind a digital isolator) and a proper power
