@@ -31,3 +31,7 @@ compile_commands.json
 # debug logs
 gdbClient_log.txt
 stlinkgdbserver_log.txt
+
+# --- office lock files (documents open in Word/LibreOffice) ---
+.~lock.*#
+~$*
