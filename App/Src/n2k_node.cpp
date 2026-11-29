@@ -383,7 +383,10 @@ static void n2k_task(void *argument)
     {
       tN2kMsg msg;
       t_heading += HEADING_PERIOD_MS;
-      SetN2kTrueHeading(msg, sid++, DegToRad(heading_cdeg / 100.0));
+      SetN2kTrueHeading(msg, sid, DegToRad(heading_cdeg / 100.0));
+      /* Valid SIDs are 0..252: 253 and 254 are reserved and 255 means "no
+       * SID". After 252, start again at 0. */
+      sid = (sid < 252u) ? (unsigned char)(sid + 1u) : 0u;
       heading_cdeg = (heading_cdeg + 100u) % 36000u;
       (void)NMEA2000.SendMsg(msg);
     }
