@@ -11,6 +11,9 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS ON)
 
 
 # Define the build type
@@ -28,8 +31,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 project(${CMAKE_PROJECT_NAME})
 message("Build type: " ${CMAKE_BUILD_TYPE})
 
-# Enable CMake support for ASM and C languages
-enable_language(C ASM)
+# Enable CMake support for ASM, C and C++ (C++ for the NMEA 2000 library)
+enable_language(C CXX ASM)
 
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
@@ -58,12 +61,32 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
     ${CMAKE_CURRENT_SOURCE_DIR}/App/Src/can_bus.c
     ${CMAKE_CURRENT_SOURCE_DIR}/App/Src/can_loopback.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/App/Src/cpp_runtime.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/App/Src/NMEA2000_stm32h7.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/App/Src/n2k_node.cpp
+)
+
+# ttlappalainen/NMEA2000 (MIT), a git submodule pinned to one commit. Only the
+# parts this node uses; the library's own CMakeLists.txt is for host tests.
+set(N2K_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib/NMEA2000/src)
+if(NOT EXISTS ${N2K_LIB_DIR}/NMEA2000.cpp)
+    message(FATAL_ERROR "lib/NMEA2000 is empty: run  git submodule update --init")
+endif()
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+    ${N2K_LIB_DIR}/NMEA2000.cpp
+    ${N2K_LIB_DIR}/N2kMsg.cpp
+    ${N2K_LIB_DIR}/N2kMessages.cpp
+    ${N2K_LIB_DIR}/N2kStream.cpp
+    ${N2K_LIB_DIR}/N2kTimer.cpp
+    ${N2K_LIB_DIR}/N2kGroupFunction.cpp
+    ${N2K_LIB_DIR}/N2kGroupFunctionDefaultHandlers.cpp
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
     ${CMAKE_CURRENT_SOURCE_DIR}/App/Inc
+    ${N2K_LIB_DIR}
 )
 
 # Add project symbols (macros)

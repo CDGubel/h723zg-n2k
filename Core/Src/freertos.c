@@ -35,6 +35,7 @@
 #include "console.h"
 #include "can_bus.h"
 #include "can_loopback.h"
+#include "n2k_node.h"
 
 /* USER CODE END Includes */
 
@@ -45,6 +46,9 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+/* What runs on FDCAN1: 1 = the NMEA 2000 node (Phase 4), 0 = the Phase 1
+ * loopback frame test. Only one of them: both would read the same RX queue. */
+#define APP_RUN_N2K_NODE  1
 
 /* USER CODE END PD */
 
@@ -180,16 +184,20 @@ void StartDefaultTask(void *argument)
 
   (void)argument;
 
-  /* Phase 1: FDCAN1 internal loopback. Started from this task (not from
-   * MX_FREERTOS_Init) so the RX interrupt can never fire before the
-   * scheduler runs, and so a failure can be printed. */
+  /* FDCAN1. Started from this task (not from MX_FREERTOS_Init) so the RX
+   * interrupt can never fire before the scheduler runs, and so a failure
+   * can be printed. */
   if (can_bus_start() == 0)
   {
+#if APP_RUN_N2K_NODE
+    n2k_node_start();
+#else
     can_loopback_start();
+#endif
   }
   else
   {
-    rt_printf("FDCAN1: can_bus_start() failed -- loopback test not started\r\n");
+    rt_printf("FDCAN1: can_bus_start() failed -- CAN task not started\r\n");
   }
 
   /* Infinite loop */
