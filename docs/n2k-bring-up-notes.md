@@ -141,3 +141,145 @@ Phase 0.
 Phase 1 passes: frames #0 to #24 came back with the right ID, length and
 data, with no errors, and the bit timing read back from the hardware is
 250 kbit/s with an 88.0 % sample point.
+
+---
+
+## Phase 4, part 1: NMEA 2000 library port, internal loopback (2026-11-28)
+
+Done ahead of Phases 2 and 3, while the transceivers are on their way: it
+needs no hardware. FDCAN1 stays in internal loopback.
+
+Goal: ttlappalainen/NMEA2000 runs on the board, claims an address, and
+answers requests from a second node, simulated on the board itself.
+
+### What was added
+
+- `lib/NMEA2000`: ttlappalainen/NMEA2000 (MIT, version 4.25.1) as a git
+  submodule, pinned to commit `eecaea5` (2026-11-27). The repository has no
+  release tags. Built: `NMEA2000`, `N2kMsg`, `N2kMessages`, `N2kStream`,
+  `N2kTimer`, `N2kGroupFunction`, `N2kGroupFunctionDefaultHandlers`.
+- C++ enabled in `CMakeLists.txt` (C++17; the toolchain file already had
+  `-fno-rtti -fno-exceptions -fno-threadsafe-statics`).
+- `App/Src/NMEA2000_stm32h7.cpp`: driver class on top of `can_bus`; drops
+  loopback echoes of our own frames.
+- `App/Src/cpp_runtime.cpp`: `new`/`delete` on the FreeRTOS heap;
+  `__malloc_lock`/`__malloc_unlock` so newlib `malloc` is thread-safe.
+- `App/Src/n2k_node.cpp`: the `n2k` task (6 KB stack). Manufacturer code
+  2046, unique number 2, preferred address 22, test PGN 127250 once a
+  second. In loopback, a six-step self-test with a simulated node at
+  address 50.
+- `freertos.c`: `APP_RUN_N2K_NODE` (1) starts the node instead of the
+  Phase 1 loopback test.
+
+### Build
+
+| Preset | Errors | Warnings | FLASH | DTCMRAM | RAM_D2 |
+|---|---|---|---|---|---|
+| Debug | 0 | 0 | 206,548 B (19.70 %) | 59,896 B (45.70 %) | 19,075 B (58.21 %) |
+
+The library and the C++ runtime added 49,624 B of flash (Debug, `-O0`).
+
+### Console (ST-LINK VCP, COM10)
+
+Start-up (second capture, COM10 open from reset):
+
+```
+tick 0 | link down | ip 0.0.0.0 | stack 3432 B | heap 10536 B
+n2k | library open, loopback (self-test will run) mode | NAME 0xC0328200FFC00002 | preferred address 22 | library took 2664 B of heap
+n2k T 00:00:00.239 18EEFF16 02 00 C0 FF 00 82 32 C0
+tick 1 | link down | ip 0.0.0.0 | stack 3412 B | heap 7872 B
+n2k T 00:00:01.055 09F11216 00 00 00 FF 7F FF 7F FC
+```
+
+The first address claim goes out at 0.239 s: the library waits 200 ms after
+opening the bus before it sends anything. The self-test lines that followed
+were the same as in the first capture, frame for frame.
+
+Self-test, step by step (excerpt; `T` = sent, `R` = received, time since
+start-up):
+
+```
+n2k test | 1 address claim at start: address 22 (wanted 22) PASS
+n2k test | peer 50: ISO Request for 60928 (Address Claim), to all
+n2k R 00:00:03.072 18EAFF32 00 EE 00
+n2k T 00:00:03.080 18EEFF16 02 00 C0 FF 00 82 32 C0
+n2k test | 2 answer to request for 60928: 1 claim(s) from 22 PASS
+n2k test | peer 50: ISO Request for 126996 (Product Information), to 22
+n2k R 00:00:04.073 18EA1632 14 F0 01
+n2k T 00:00:04.076 19F01416 00 86 35 08 01 00 68 37
+  ... frames 01 to 12 ...
+n2k T 00:00:04.165 19F01416 13 00 01 FF FF FF FF FF
+n2k test | 3 answer to request for 126996: 20 Fast Packet frames (want 20) PASS
+n2k test | peer 50: ISO Request for 130312 (not sent by this node), to 22
+n2k R 00:00:05.074 18EA1632 08 FD 01
+n2k T 00:00:05.077 18E83216 01 FF FF FF FF 08 FD 01
+n2k test | 4 answer to request for 130312: 1 NAK(s) (59392) to 50 PASS
+n2k test | peer 50: Vessel Heading 90 deg
+n2k R 00:00:06.071 09F11232 01 5C 3D FF 7F FF 7F FC
+n2k rx | PGN 127250 Vessel Heading from 50: 90.0 deg
+n2k test | 5 heading from 50 received and decoded: yes PASS
+n2k test | peer: Address Claim for OUR address 22, with a lower NAME (peer wins)
+n2k R 00:00:07.073 18EEFF16 03 00 C0 FF 00 82 32 40
+n2k T 00:00:07.077 18EEFF17 02 00 C0 FF 00 82 32 C0
+n2k rx | PGN 60928 from 22 to 255, 8 bytes
+n2k | address changed to 23
+n2k test | 6 address conflict: moved from 22 to 23, claimed 23 PASS
+n2k test | RESULT PASS: 6 passed, 0 failed
+```
+
+After the test: the heartbeat, and the heading once a second from the new
+address:
+
+```
+n2k T 00:00:10.244 1DF01117 60 EA 00 FF FF FF FF FF
+n2k T 00:00:11.055 09F11217 0A D1 06 FF 7F FF 7F FC
+```
+
+Status lines:
+
+```
+n2k | address 23 | can tx 39 rx 39, tx full 0, fifo lost 0, queue full 0 | TEC 0 REC 0 bus-off 0 | echoes dropped 33 | stack 4124 B | heap 7840 B
+n2k | address 23 | can tx 50 rx 50, tx full 0, fifo lost 0, queue full 0 | TEC 0 REC 0 bus-off 0 | echoes dropped 44 | stack 4124 B | heap 7840 B
+```
+
+### Checks on the frames
+
+- Address claim data `02 00 C0 FF 00 82 32 C0` is the NAME
+  `0xC0328200FFC00002`: unique number 2, manufacturer code 2046, device
+  function 130, device class 25, industry group 4, arbitrary address capable.
+- Product information: the first frame gives 134 bytes (`86`) and N2K
+  version 2101 (`35 08`), product code 1. The text in the frames reads
+  "h723zg-n2k test node", "0.1.0 Nov 28 2026", "Nucleo-H723ZG", "H723-0001".
+- NAK: `18E83216` is PGN 59392 from 22 to 50; control byte 1 (NAK), PGN
+  130312 (`08 FD 01`).
+- Heartbeat: PGN 126993, interval `60 EA` = 60,000 ms, first one about 10 s
+  after start, as the library schedules it.
+- Heading: sent at x.055 every second, the SID going up by one and the
+  heading by 1 degree each time.
+- Counters at 20 s: 50 frames sent, 6 of them by the simulated peer and 44 by
+  the node; all 44 came back and were dropped as echoes; 50 received.
+
+### Timing
+
+Product information frames went out about 4.6 ms apart (04.076 to 04.165
+for 20 frames). That is the frame trace: printing each frame at 115200 baud
+takes that long. So the 16-frame Tx FIFO never filled (`tx full 0`).
+
+### Memory
+
+The library's own allocations (devices, send buffer, message buffers, group
+function handlers) took 2,664 B of the FreeRTOS heap at start-up: 10,536 B
+free before, 7,872 B after. Free heap dropped once more, by 32 B, at the first
+Product Information request (7,840 B), then stayed at 7,840 B up to 2 min 34 s
+(tick 305). In Phase 1, with the loopback test task instead of the `n2k`
+task, it was 12,584 B. The `n2k` task had 4,124 B of
+its 6,144 B stack free. `defaultTask` 3,412 B free, `blinkTask` 3,572 B.
+
+### Result
+
+Phase 4 part 1 passes in internal loopback: the library claims an address,
+answers requests for Address Claim and Product Information, NAKs a request
+for a PGN it does not send, decodes a message from another node, sends its
+heartbeat, and moves to a new address after losing a conflict. Still to do
+on a real bus (after Phase 2): the same checks with the PCAN sniffer and a
+canboat decode, against the PC node.

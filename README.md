@@ -11,6 +11,17 @@ Copied from [h723zg-blinky](https://github.com/CDGubel/h723zg-blinky) at
 commit `e646796`: STM32H723ZG at 550 MHz, FreeRTOS, lwIP Ethernet, USB CDC,
 `printf` over the ST-LINK VCP. CMake + Ninja presets, STM32CubeCLT 1.22.0.
 
+## Getting the code
+
+The NMEA 2000 library ([ttlappalainen/NMEA2000](https://github.com/ttlappalainen/NMEA2000),
+MIT) is a git submodule in `lib/NMEA2000`. Clone with:
+
+```
+git clone --recursive https://github.com/CDGubel/h723zg-n2k.git
+```
+
+or, after a plain clone, run `git submodule update --init`.
+
 ## Docs
 
 - `docs/DEVELOPER_GUIDE.md`: how the firmware is built and how to add your

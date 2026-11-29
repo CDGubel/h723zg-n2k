@@ -4,8 +4,10 @@ How this firmware is put together, and how to add your own code to it without
 breaking what already works.
 
 Status at the time of writing (2026-11-28): Phase 1 is done (FDCAN1 in
-internal loopback). For measured results see `n2k-bring-up-notes.md`; for the
-project goals and phase plan see `NMEA2000_NODE_KICKOFF.md`.
+internal loopback). The NMEA 2000 library is ported (Phase 4, part 1, still in
+internal loopback; see section 9). For measured results see
+`n2k-bring-up-notes.md`; for the project goals and phase plan see
+`NMEA2000_NODE_KICKOFF.md`.
 
 ---
 
@@ -28,8 +30,9 @@ Start-up order, in `Core/Src/main.c`:
    `while (1)` loop at the end of `main()` never runs.
 
 Then `StartDefaultTask` brings up lwIP (Ethernet, DHCP) and USB CDC, prints
-the cache benchmark, starts the CAN driver and the loopback test, and prints
-a status line every 500 ms.
+the cache benchmark, starts the CAN driver and the NMEA 2000 node (or the
+Phase 1 loopback test, see `APP_RUN_N2K_NODE` in `freertos.c`), and prints a
+status line every 500 ms.
 
 ### Tasks
 
@@ -37,7 +40,8 @@ a status line every 500 ms.
 |---|---|---|---|---|
 | `defaultTask` | Normal | 4 KB | `freertos.c` (CubeMX) | Start-up, then `tick ...` line every 500 ms, green LED |
 | `blinkTask` | BelowNormal | 4 KB | `freertos.c` | Yellow LED every 300 ms, `blink ...` line on the console and on USB CDC |
-| `canLoopback` | Normal | 4 KB | `App/Src/can_loopback.c` | Phase 1 test: one CAN frame a second |
+| `n2k` | Normal | 6 KB | `App/Src/n2k_node.cpp` | The NMEA 2000 node (section 9). Runs when `APP_RUN_N2K_NODE` is 1 (the default) |
+| `canLoopback` | Normal | 4 KB | `App/Src/can_loopback.c` | Phase 1 test: one CAN frame a second. Runs when `APP_RUN_N2K_NODE` is 0 |
 | `EthIf` | Realtime | 3 KB | `LWIP/Target/ethernetif.c` | Ethernet receive |
 | `EthLink` | BelowNormal | 3 KB | `LWIP/App/lwip.c` | Ethernet cable up/down |
 | tcpip | Normal | 1 KB | lwIP | The lwIP stack itself |
@@ -68,6 +72,11 @@ they must not touch it at all. This limit is
 
 Tools: STM32CubeCLT 1.22.0 (gcc 14.3.1), CMake presets, Ninja. CubeMX 6.18.1
 for the `.ioc`. VS Code with Cortex-Debug.
+
+The NMEA 2000 library is a git submodule (`lib/NMEA2000`). Clone with
+`git clone --recursive`, or after a plain clone run
+`git submodule update --init`. Without it the configure step stops with a
+message saying so.
 
 | Do | How |
 |---|---|
@@ -106,7 +115,8 @@ Environment traps, all learned the hard way:
 ```
 App/                    <-- YOUR code. CubeMX never touches it.
   Inc/                      headers (*.h)
-  Src/                      sources (*.c)
+  Src/                      sources (*.c, *.cpp)
+lib/NMEA2000/           ttlappalainen/NMEA2000 (git submodule). Do not edit
 Core/                   CubeMX-generated: main.c, freertos.c, fdcan.c, tim.c, ...
 Drivers/                ST HAL and BSP. Do not edit.
 Middlewares/            FreeRTOS, USB device library. Do not edit.
@@ -119,8 +129,8 @@ docs/                   Notes and this guide
 
 ### Adding a source file
 
-1. Put the `.h` in `App/Inc/` and the `.c` in `App/Src/`.
-2. Add the `.c` to the top-level `CMakeLists.txt`:
+1. Put the `.h` in `App/Inc/` and the `.c` (or `.cpp`) in `App/Src/`.
+2. Add it to the top-level `CMakeLists.txt`:
 
    ```cmake
    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
@@ -135,6 +145,11 @@ docs/                   Notes and this guide
    (not for files under `LWIP/` or `USB_DEVICE/`, which are built
    separately).
 3. Build. CMake re-configures by itself when `CMakeLists.txt` changes.
+
+C and C++ can be mixed. C++ is built without exceptions and RTTI
+(`-fno-exceptions -fno-rtti`). A C++ function called from C needs
+`extern "C"`; a C header used from C++ needs the `#ifdef __cplusplus`
+wrapper shown in section 4 (all headers in `App/Inc` have it).
 
 ### Editing CubeMX-generated files
 
@@ -260,7 +275,7 @@ Guidelines:
 | RAM_D1 (AXI) | `0x24000000` | 320 KB | Nothing yet | Yes (DMA1/2, MDMA) |
 | RAM_D2 | `0x30000000` | 32 KB | Ethernet DMA descriptors and buffers (`.lwip_sec`). About 58 % used. Non-cacheable | Yes |
 | RAM_D3 | `0x38000000` | 16 KB | Nothing yet | BDMA only |
-| Flash | `0x08000000` | 1 MB | Code and constants. About 15 % used | |
+| Flash | `0x08000000` | 1 MB | Code and constants. About 20 % used | |
 
 All ordinary variables go to DTCM, which is the fastest memory. The linker
 script has no output section for RAM_D1 or RAM_D3 yet. To put a large buffer
@@ -278,8 +293,13 @@ heap is full: make stacks smaller, or raise `configTOTAL_HEAP_SIZE` in
 `FreeRTOSConfig.h` (through CubeMX, FREERTOS > Config parameters). DTCM has
 room for it.
 
-`malloc` (newlib) is a separate, small heap, and is not thread-safe here.
-Do not use `malloc`/`free` in tasks. Allocate statically, or with
+C++ `new` and `delete` also use the FreeRTOS heap (`App/Src/cpp_runtime.cpp`),
+so objects show up in the `tick` line's figure. The NMEA 2000 library
+allocates only while it starts, never later.
+
+`malloc` (newlib) is a separate, small heap. `cpp_runtime.cpp` makes it
+thread-safe (it suspends the scheduler during each `malloc`/`free`), but it is
+still small and can fragment. In your own code, allocate statically, or with
 `pvPortMalloc` from the FreeRTOS heap.
 
 ### Caches and DMA
@@ -407,10 +427,10 @@ Things to know:
 - **Only one task should call `can_bus_receive()`.** With two readers, each
   frame goes to only one of them, whichever asks first. If several parts of
   the code need frames, have one task receive and pass them on.
-- **The loopback test is that reader right now.** Before adding your own
-  receiving task, stop the test: remove `can_loopback_start()` from
-  `StartDefaultTask` (and, if you like, `can_loopback.c` from
-  `CMakeLists.txt`).
+- **The NMEA 2000 node (`n2k` task) is that reader right now** (the loopback
+  test when `APP_RUN_N2K_NODE` is 0). To see NMEA 2000 messages in your own
+  code, use the library's message handler (section 9) rather than a second
+  reader.
 - If your task falls behind, frames are dropped and counted: `rx_queue_full`
   (software queue full) or `rx_fifo_lost` (hardware FIFO full). Check them
   with `can_bus_get_stats()`.
@@ -437,7 +457,61 @@ for (;;)
 
 ---
 
-## 9. Known oddities in the code
+## 9. The NMEA 2000 node (`App/Src/n2k_node.cpp`)
+
+The board runs ttlappalainen/NMEA2000 (MIT), the library most open-source
+N2K devices use. The library does everything above the CAN frame: address
+claim, Fast Packet, ISO requests, product information, heartbeat.
+
+| File | Does |
+|---|---|
+| `lib/NMEA2000/` | The library, a git submodule pinned to one commit. Do not edit |
+| `App/Src/NMEA2000_stm32h7.cpp` | Driver class: the library's three hooks (`CANOpen`, `CANSendFrame`, `CANGetFrame`) on top of `can_bus`, plus `millis()` from `HAL_GetTick()` |
+| `App/Src/cpp_runtime.cpp` | `new`/`delete` on the FreeRTOS heap; thread-safe `malloc` |
+| `App/Src/n2k_node.cpp` | The `n2k` task: sets up the node, runs the library, sends a test PGN, prints a status line |
+
+The node's identity (in `n2k_node.cpp`):
+
+| Setting | Value | Why |
+|---|---|---|
+| Manufacturer code | 2046 | Not assigned to anyone (see `n2k-ecosystem.md`). Never use a real manufacturer's code |
+| Unique number | 2 | Must differ from every other node on the bench: the PC node in n2k-pc-tools uses 1 |
+| Device class / function | 25 / 130 | "Inter/Intranetwork Device / PC Gateway", as in the library's examples |
+| Preferred address | 22 | The PC node uses 100 |
+| Test PGN | 127250 Vessel Heading, once a second | Turns 1 degree a second, so it is easy to follow in a capture |
+
+**Using the library.** Everything happens in the `n2k` task, because the
+library is not thread-safe. The loop calls `NMEA2000.ParseMessages()` every
+millisecond; that is where frames are read, messages reassembled and requests
+answered. To send, build a message with a `SetN2k...()` function from
+`N2kMessages.h` and call `NMEA2000.SendMsg(msg)`. Received messages arrive in
+`msg_handler()`; decode them with the matching `ParseN2k...()` function. Add
+each PGN you send to `TransmitMessages[]` and each one you read to
+`ReceiveMessages[]`: other devices ask for these lists.
+
+**Loopback.** In FDCAN loopback the controller receives every frame it
+sends. The driver class drops these echoes (frames from our own address), or
+the library would take its own address claim for a conflict. In loopback the
+task also runs a **self-test**: it plays a second node at address 50, sends
+requests and an address conflict, and prints `n2k test | ... PASS/FAIL` lines
+and a `RESULT` line. The self-test runs only in loopback, never on a real
+bus.
+
+**Console.** `N2K_TRACE_FRAMES` (1 by default) prints every frame sent (`T`)
+and received (`R`) in Yacht Devices RAW style, with the time since start-up.
+Set it to 0 when the output gets too busy.
+
+**Tx FIFO refusals are normal.** The product information is 20 frames and
+the hardware Tx FIFO holds 16. If the library sends them faster than the bus
+takes them, the extra ones are refused, kept in the library's send buffer and
+sent a millisecond later, and `tx full` in the status line goes up. With
+`N2K_TRACE_FRAMES` on this does not happen: printing each frame takes about
+4.6 ms, which spaces the frames out (measured: `tx full 0`). With tracing
+off, expect it.
+
+---
+
+## 10. Known oddities in the code
 
 - In `main.c`, the comment above `bench_cache()` says it "leaves BOTH CACHES
   OFF". It does not: both caches stay on (the console confirms it), and that
@@ -451,7 +525,7 @@ for (;;)
 
 ---
 
-## 10. Checklist for a change
+## 11. Checklist for a change
 
 1. Code in `App/`, files listed in the top-level `CMakeLists.txt`.
 2. Edits to `Core/` files only inside `USER CODE` sections.
