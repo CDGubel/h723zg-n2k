@@ -283,3 +283,39 @@ for a PGN it does not send, decodes a message from another node, sends its
 heartbeat, and moves to a new address after losing a conflict. Still to do
 on a real bus (after Phase 2): the same checks with the PCAN sniffer and a
 canboat decode, against the PC node.
+
+---
+
+## Phase 4 fix: SID range (2026-11-28)
+
+The heading's SID went 0, 1, ... 255. Valid SIDs are 0 to 252 (253 and 254
+are reserved, 255 means "no SID"). `n2k_node.cpp` now starts again at 0
+after 252. Found by the PC node checker's SID check (n2k-pc-tools).
+
+### Build
+
+| Preset | Errors | Warnings | FLASH | DTCMRAM |
+|---|---|---|---|---|
+| Debug | 0 | 0 | 206,564 B (19.70 %) | 59,896 B (45.70 %) |
+
+### Console (COM10)
+
+The first heading goes out at 1.055 s with SID 0, so the wrap comes at
+4:13 to 4:14:
+
+```
+n2k T 00:04:12.055 09F11217 FB 20 AB FF 7F FF 7F FC
+n2k T 00:04:13.055 09F11217 FC CE AB FF 7F FF 7F FC
+n2k T 00:04:14.055 09F11217 00 7D AC FF 7F FF 7F FC
+n2k T 00:04:15.055 09F11217 01 2B AD FF 7F FF 7F FC
+```
+
+SID 252 (`FC`), then 0. The heading keeps turning across the wrap. Also in
+the same capture: the fifth heartbeat at 4:10.244 (`60 EA 04`: 60,000 ms,
+sequence counter 4), `tx full 0`, TEC 0 REC 0, free heap 7,840 B. Ethernet
+was connected this time (`link up | ip 192.168.68.66`); `defaultTask` then
+had 3,388 B of stack free (3,412 B without a link).
+
+### Result
+
+The SID now stays in 0 to 252.
