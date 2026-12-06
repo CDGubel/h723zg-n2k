@@ -89,9 +89,22 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     ${N2K_LIB_DIR}
 )
 
+# FDCAN1 mode, see App/Src/can_bus.c.
+#   OFF (default): internal loopback, the transceiver held in Stand-by.
+#   ON:            normal mode, the transceiver on: the board sends on the bus.
+# Switch with  cmake --preset Debug -DCAN_TRANSCEIVER=ON  (or =OFF). The value
+# stays in build/Debug until changed.
+option(CAN_TRANSCEIVER "FDCAN1 in normal mode with the transceiver on" OFF)
+if(CAN_TRANSCEIVER)
+    message(STATUS "CAN_TRANSCEIVER=ON: FDCAN1 normal mode, transceiver on (sends on the bus)")
+else()
+    message(STATUS "CAN_TRANSCEIVER=OFF: FDCAN1 internal loopback, transceiver in Stand-by")
+endif()
+
 # Add project symbols (macros)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined symbols
+    CAN_TRANSCEIVER=$<BOOL:${CAN_TRANSCEIVER}>
 )
 
 # Remove wrong libob.a library dependency when using cpp files

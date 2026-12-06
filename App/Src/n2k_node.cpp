@@ -354,7 +354,8 @@ static void n2k_task(void *argument)
   }
   rt_printf("n2k | library open, %s mode | NAME 0x%08lX%08lX | preferred address %u | "
             "library took %lu B of heap\r\n",
-            NMEA2000.IsLoopback() ? "loopback (self-test will run)" : "normal",
+            NMEA2000.IsLoopback() ? "loopback (self-test will run)"
+              : (can_bus_transceiver_on() ? "normal, transceiver on" : "normal, transceiver OFF"),
             (unsigned long)(NMEA2000.GetDeviceInformation().GetName() >> 32),
             (unsigned long)(NMEA2000.GetDeviceInformation().GetName() & 0xFFFFFFFFu),
             (unsigned)N2K_PREFERRED_ADDRESS,

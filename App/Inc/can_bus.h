@@ -5,7 +5,9 @@
  * The RX interrupt timestamps each frame with TIM2 (1 MHz, free-running) and
  * pushes it into a FreeRTOS queue. Tasks read frames with can_bus_receive().
  * The peripheral itself (pins, bit timing, Message RAM, mode) is configured by
- * CubeMX in Core/Src/fdcan.c; this module only starts and uses it.
+ * CubeMX in Core/Src/fdcan.c; this module only starts and uses it, and in
+ * the CAN_TRANSCEIVER build switches it from internal loopback to normal
+ * mode (see can_bus.c).
  */
 #ifndef CAN_BUS_H
 #define CAN_BUS_H
@@ -54,8 +56,13 @@ typedef struct
   const char *mode;        /**< "normal", "internal loopback", ... */
 } can_timing_t;
 
-/** Start TIM2 and FDCAN1. Call once, before or after the scheduler starts. 0 = ok. */
+/** Start TIM2 and FDCAN1. Call once, before or after the scheduler starts. 0 = ok.
+ *  Also sets the transceiver's EN/NSTB pins: low in the loopback build, high
+ *  (Normal mode) in the CAN_TRANSCEIVER build. */
 int can_bus_start(void);
+
+/** 1 when EN and NSTB are both high (transceiver in Normal mode), else 0. */
+int can_bus_transceiver_on(void);
 
 /** Queue one frame for transmission. len 0..8. 0 = ok, -1 = Tx FIFO full or error. */
 int can_bus_send(uint32_t id, const uint8_t *data, uint8_t len);

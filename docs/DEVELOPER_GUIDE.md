@@ -3,9 +3,10 @@
 How this firmware is put together, and how to add your own code to it without
 breaking what already works.
 
-Status at the time of writing (2026-11-28): Phase 1 is done (FDCAN1 in
-internal loopback). The NMEA 2000 library is ported (Phase 4, part 1, still in
-internal loopback; see section 9). For measured results see
+Status at the time of writing (2026-12-06): Phase 1 is done (FDCAN1 in
+internal loopback). The NMEA 2000 library is ported (Phase 4, part 1; see
+section 9). The firmware can now be built for a real bus with a CAN FD Click
+transceiver (Phase 2, section 8); that build has not run on the bench yet. For measured results see
 `n2k-bring-up-notes.md`; for the project goals and phase plan see
 `NMEA2000_NODE_KICKOFF.md`.
 
@@ -83,6 +84,8 @@ message saying so.
 | Configure | `cmake --preset Debug` (task "Configure Debug") |
 | Build | `cmake --build --preset Debug` (task "Build Debug", Ctrl+Shift+B) |
 | Release build | `cmake --preset Release` then `cmake --build --preset Release` |
+| Build for the real bus | `cmake --preset Debug -DCAN_TRANSCEIVER=ON`, then build as usual (section 8) |
+| Back to loopback | `cmake --preset Debug -DCAN_TRANSCEIVER=OFF`, then build |
 | Flash without debugging | task "Flash" (STM32_Programmer_CLI) |
 | Debug | F5, "Debug (ST-LINK)". Builds first, stops at `main` |
 | Attach to a running board | "Attach (ST-LINK)" |
@@ -395,12 +398,14 @@ debugger ("Attach (ST-LINK)") and look at where it is.
 ## 8. The CAN driver (`App/Inc/can_bus.h`)
 
 Classic CAN, 29-bit IDs, 250 kbit/s, on FDCAN1 (PD0 = RX, PD1 = TX). The
-peripheral set-up (pins, bit timing, Message RAM, mode) is in CubeMX and
-`Core/Src/fdcan.c`. `can_bus.c` only starts and uses it.
+peripheral set-up (pins, bit timing, Message RAM) is in CubeMX and
+`Core/Src/fdcan.c`. `can_bus.c` starts and uses it, and sets the mode from
+the build option below.
 
 | Function | Does |
 |---|---|
-| `int can_bus_start(void)` | Starts TIM2 and FDCAN1, sets the filter (accept all 29-bit IDs, reject 11-bit and remote frames). Called once, from `StartDefaultTask`. 0 = ok |
+| `int can_bus_start(void)` | Starts TIM2 and FDCAN1, sets the filter (accept all 29-bit IDs, reject 11-bit and remote frames) and the transceiver's EN/NSTB pins. Called once, from `StartDefaultTask`. 0 = ok |
+| `int can_bus_transceiver_on(void)` | 1 when EN and NSTB are both high (transceiver in Normal mode) |
 | `int can_bus_send(uint32_t id, const uint8_t *data, uint8_t len)` | Puts one frame in the Tx FIFO (16 deep). Does not wait. 0 = ok, -1 = FIFO full. Safe from several tasks |
 | `int can_bus_receive(can_frame_t *frame, uint32_t timeout_ms)` | Takes the next received frame, waiting up to `timeout_ms` (`0` = do not wait, `osWaitForever` = wait forever). 0 = got one |
 | `void can_bus_get_stats(can_stats_t *s)` | Counters: frames, drops, errors, TEC/REC |
@@ -436,10 +441,44 @@ Things to know:
   with `can_bus_get_stats()`.
 - **Bus-off** (too many transmit errors) is recovered from automatically;
   each one is counted in `bus_off`.
-- The mode is still **internal loopback**: nothing leaves the chip. For a
-  real bus (Phase 2), change FDCAN1's Mode to Normal in CubeMX and wire a
-  transceiver. On a real bus, sending only succeeds if another node is there
-  to acknowledge the frame.
+- On a real bus, sending only succeeds if another node is there to
+  acknowledge the frame.
+
+**Loopback or real bus: the `CAN_TRANSCEIVER` build option** (CMake, in
+`CMakeLists.txt`). The value stays in `build/Debug` until you change it; the
+configure step prints which one is set.
+
+| `CAN_TRANSCEIVER` | FDCAN1 | Transceiver EN, NSTB | Self-test |
+|---|---|---|---|
+| `OFF` (default) | internal loopback, as `fdcan.c` sets it. Nothing leaves the chip | low: Stand-by, off the bus | runs |
+| `ON` | normal mode (`can_bus_start()` runs `HAL_FDCAN_Init()` again with `FDCAN_MODE_NORMAL`) | high: Normal mode | does not run |
+
+The `.ioc` still says internal loopback on purpose: CubeMX regeneration does
+not change the mode, and the default build never sends on a bus. The `n2k |
+library open, ... mode` line on COM10 says which build is running.
+
+**Transceiver wiring.** MikroE CAN FD Click v1.00 (TLE9252V), with Dupont
+wires to the Nucleo. From the MikroE schematic and parts list:
+
+| Click pin (mikroBUS label) | TLE9252V | Nucleo |
+|---|---|---|
+| RX | TxD (input) | CN9 pin 27, PD1 (FDCAN1_TX) |
+| TX | RxD (output) | CN9 pin 25, PD0 (FDCAN1_RX) |
+| CS | EN | CN9 pin 29, PG0 |
+| RST | NSTB | CN9 pin 30, PG1 |
+| +5V | VCC | CN8 pin 9, 5V |
+| +3.3V | VIO (with the VIO SEL jumper on 3V3) | CN8 pin 7, 3V3 |
+| GND | GND | CN8 pin 11, GND |
+
+On the Click:
+
+- EN and NSTB have pull-downs inside the TLE9252V. With them low, or not
+  wired, the transceiver stays in Stand-by and does not drive the bus.
+- The Click has a 120 Ω split terminator (2 × 60.4 Ω and 4700 pF to GND),
+  always fitted. On the bench it is the second terminator.
+- The DE-9 (CN1): CANH on pin 7, CANL on pin 2, GND on pin 3, read from the
+  schematic.
+- J1 (VBAT), J2 (TxD/RxD test pins) and the WAKE switch are not used.
 
 Example: print every received frame.
 
