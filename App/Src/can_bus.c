@@ -1,6 +1,19 @@
 /**
  * @file    can_bus.c
  * @brief   FDCAN1 driver for classic CAN with 29-bit IDs. See can_bus.h.
+ *
+ * Two builds (CMake option CAN_TRANSCEIVER, see CMakeLists.txt):
+ *
+ *   OFF (default)  FDCAN1 stays in internal loopback, as CubeMX sets it in
+ *                  fdcan.c. Nothing goes out on PD1. The transceiver's EN
+ *                  and NSTB are held low: Stand-by, off the bus.
+ *   ON             FDCAN1 is switched to normal mode here and the
+ *                  transceiver is put in Normal mode (EN = NSTB = 1). The
+ *                  board then sends on the real bus.
+ *
+ * Transceiver: MikroE CAN FD Click (TLE9252V) on the Nucleo's CN9:
+ *   PD1 FDCAN1_TX -> TxD   PD0 FDCAN1_RX <- RxD
+ *   PG0 -> EN (Click CS)    PG1 -> NSTB (Click RST)
  */
 #include "can_bus.h"
 
@@ -15,15 +28,58 @@
 
 #define RX_QUEUE_LEN  64u   /* frames buffered between the interrupt and the reader */
 
+#ifndef CAN_TRANSCEIVER
+#define CAN_TRANSCEIVER 0
+#endif
+
+/* TLE9252V mode pins. Both have pull-downs in the transceiver, so it is in
+ * Stand-by until these are driven high. */
+#define XCVR_PORT      GPIOG
+#define XCVR_EN_PIN    GPIO_PIN_0   /* CN9 pin 29, Click CS  */
+#define XCVR_NSTB_PIN  GPIO_PIN_1   /* CN9 pin 30, Click RST */
+
 static osMessageQueueId_t rx_queue = NULL;
 static osMutexId_t        tx_mutex = NULL;
 static volatile can_stats_t stats;
 
 /* ------------------------------------------------------------------------- */
 
+/* EN and NSTB as push-pull outputs, both low: transceiver in Stand-by. */
+static void xcvr_pins_init(void)
+{
+  GPIO_InitTypeDef pin = {0};
+
+  __HAL_RCC_GPIOG_CLK_ENABLE();
+  HAL_GPIO_WritePin(XCVR_PORT, XCVR_EN_PIN | XCVR_NSTB_PIN, GPIO_PIN_RESET);
+  pin.Pin   = XCVR_EN_PIN | XCVR_NSTB_PIN;
+  pin.Mode  = GPIO_MODE_OUTPUT_PP;
+  pin.Pull  = GPIO_NOPULL;
+  pin.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(XCVR_PORT, &pin);
+}
+
+int can_bus_transceiver_on(void)
+{
+  return (HAL_GPIO_ReadPin(XCVR_PORT, XCVR_EN_PIN) == GPIO_PIN_SET) &&
+         (HAL_GPIO_ReadPin(XCVR_PORT, XCVR_NSTB_PIN) == GPIO_PIN_SET);
+}
+
 int can_bus_start(void)
 {
   FDCAN_FilterTypeDef filter = {0};
+
+  xcvr_pins_init();
+
+#if CAN_TRANSCEIVER
+  /* fdcan.c (CubeMX) sets internal loopback. HAL_FDCAN_Init() run again
+   * clears the TEST/MON/LBCK bits and applies the new mode; the peripheral
+   * is still in INIT, so nothing has been sent yet. */
+  hfdcan1.Init.Mode = FDCAN_MODE_NORMAL;
+  if (HAL_FDCAN_Init(&hfdcan1) != HAL_OK)
+  {
+    return -1;
+  }
+#endif
 
   rx_queue = osMessageQueueNew(RX_QUEUE_LEN, sizeof(can_frame_t), NULL);
   tx_mutex = osMutexNew(NULL);
@@ -68,6 +124,14 @@ int can_bus_start(void)
   {
     return -1;
   }
+
+#if CAN_TRANSCEIVER
+  /* Transceiver to Normal mode before the controller joins the bus. While
+   * FDCAN1 is in INIT its TX pin is recessive, so nothing is sent yet. The
+   * TLE9252V needs well under 1 ms to change mode. */
+  HAL_GPIO_WritePin(XCVR_PORT, XCVR_EN_PIN | XCVR_NSTB_PIN, GPIO_PIN_SET);
+  HAL_Delay(1);
+#endif
 
   if (HAL_FDCAN_Start(&hfdcan1) != HAL_OK)
   {

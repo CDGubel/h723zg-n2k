@@ -35,5 +35,7 @@ or, after a plain clone, run `git submodule update --init`.
 
 ## Bench safety
 
-The SN65HVD230 module is not isolated. Bench use only; never connect this
-setup to a boat's NMEA 2000 backbone.
+The transceivers (CAN FD Click with TLE9252V, SN65HVD230 module) are not
+isolated. Bench use only; never connect this setup to a boat's NMEA 2000
+backbone. The default build (`CAN_TRANSCEIVER=OFF`) keeps FDCAN1 in internal
+loopback and the transceiver in Stand-by.

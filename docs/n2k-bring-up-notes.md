@@ -319,3 +319,100 @@ had 3,388 B of stack free (3,412 B without a link).
 ### Result
 
 The SID now stays in 0 to 252.
+
+---
+
+## Phase 2: on a real bus with a CAN FD Click (2026-12-06)
+
+The board on a real CAN bus for the first time. Transceiver: MikroE CAN FD
+Click v1.00 (TLE9252V), wired with Dupont wires as in
+`DEVELOPER_GUIDE.md` section 8. FDCAN1 is switched to normal mode by the new
+build option `CAN_TRANSCEIVER=ON`; the default (`OFF`) keeps internal
+loopback with the transceiver held in Stand-by.
+
+### Build
+
+| `CAN_TRANSCEIVER` | Errors | Warnings | FLASH | DTCMRAM |
+|---|---|---|---|---|
+| OFF | 0 | 0 | 206,784 B (19.72 %) | 59,896 B (45.70 %) |
+| ON | 0 | 0 | 206,832 B (19.73 %) | 59,896 B (45.70 %) |
+
+### Loopback build with the Click wired (`CAN_TRANSCEIVER=OFF`)
+
+The self-test passed as before:
+
+```
+n2k | library open, loopback (self-test will run) mode | NAME 0xC0328200FFC00002 | preferred address 22 | library took 2664 B of heap
+...
+n2k test | 6 address conflict: moved from 22 to 23, claimed 23 PASS
+n2k test | RESULT PASS: 6 passed, 0 failed
+...
+n2k | address 23 | can tx 39 rx 39, tx full 0, fifo lost 0, queue full 0 | TEC 0 REC 0 bus-off 0 | echoes dropped 33 | stack 4124 B | heap 7840 B
+```
+
+Voltages on the Click (+5V, +3.3V, CS = EN and RST = NSTB about 0 V):
+reported as expected; the readings were not written down.
+
+### Bus build (`CAN_TRANSCEIVER=ON`), alone
+
+EN/NSTB high and the bus pins at their idle level: reported as expected;
+the readings were not written down.
+
+### On the bus with one PCAN-USB
+
+Bus: the Click (its 120 Ω terminator) and a PCAN-USB, 250 kbit/s. The
+PCAN-USB FD was not available.
+
+BUSMASTER on the PCAN-USB showed `0x09F11216` (PGN 127250 from address 22)
+once a second with changing data, and sent `0x234` frames without errors.
+(Not written down: the exact BUSMASTER output.)
+
+A first checker run just before the BUSMASTER test failed: no answers, and
+"Bus error ... 'heavy'/'warning' limit" on the PCAN, which means nobody
+acknowledged its frames. The cause was not found: unconfirmed, a Dupont
+contact or the adapter still held by another program. The run after the
+BUSMASTER test, with BUSMASTER closed (n2k-pc-tools, nmea2000 2026.11.4):
+
+```
+.venv\Scripts\python.exe scripts\n2k_check_node.py --heartbeat --conflict --log captures\check_board.txt
+checker: PCAN_USBBUS1, 250000 bit/s, logging to captures\check_board.txt
+Answers to the request from address 254: [22]
+Checker claimed address 90, NAME 0x40328200FFC0000A (unique 10, manufacturer 2046, function 130, class 25, instance 0)
+Nodes on the bus (1):
+   22  0xC0328200FFC00002 (unique 2, manufacturer 2046, function 130, class 25, instance 0)
+[PASS] 1 target found (manufacturer 2046, unique number 2): address 22
+[PASS] 2 checker address not contested
+      length               134
+      n2k_version          2101
+      product_code         1
+      model_id             h723zg-n2k test node
+      software_version     0.1.0 Dec  6 2026
+      model_version        Nucleo-H723ZG
+      serial_code          H723-0001
+      certification_level  0
+      load_equivalency     1
+[PASS] 3 Product Information (126996): 134 bytes, model 'h723zg-n2k test node'
+      transmit list [59392, 59904, 60160, 60416, 60928, 126208, 126464, 126993, 126996, 126998, 127250]
+      receive list  [59392, 59904, 60160, 60416, 60928, 65240, 126208, 127250]
+[PASS] 4 transmit list (126464) contains 127250
+[PASS] 5 NAK (59392) for a request for 129025: answers [(1, 129025)]
+Listening 5 s for PGN 127250 from 22 ...
+[PASS] 6 PGN 127250 about once a second, SID counting up: 5 in 5 s, SIDs [99, 100, 101, 102, 103]
+      headings (deg) [352.0, 353.0, 354.0, 355.0, 356.0]
+Waiting up to 65 s for a heartbeat ...
+[PASS] 7 heartbeat (126993): interval 60000 ms
+Checker claims the node's address 22 with its lower NAME ...
+[PASS] 8 node moves to a new address after losing a conflict: claimed 23
+
+RESULT PASS: 8 passed, 0 failed
+```
+
+Unlike the PC node, the board answered the request from address 254. Every
+frame of the run is in `captures\check_board.txt` in n2k-pc-tools.
+
+### Result
+
+The board works as an NMEA 2000 node on a real bus: address claim, Product
+Information, PGN lists, NAK, heading once a second, heartbeat, and a new
+address after losing a contest. Not yet done: a run with both PCANs (the
+sniffer on the PCAN-USB FD) and two terminators measured at 60 Ω.
