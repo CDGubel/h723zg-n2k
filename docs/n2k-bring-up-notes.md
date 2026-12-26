@@ -416,3 +416,102 @@ The board works as an NMEA 2000 node on a real bus: address claim, Product
 Information, PGN lists, NAK, heading once a second, heartbeat, and a new
 address after losing a contest. Not yet done: a run with both PCANs (the
 sniffer on the PCAN-USB FD) and two terminators measured at 60 Ω.
+
+---
+
+## FDCAN1 clock moved to PLL2Q, 80 MHz (2026-12-26)
+
+Preparation for a CAN FD test: 137.5 MHz cannot give 2 Mbit/s exactly.
+
+### What changed
+
+- CubeMX (script mode, `.ioc` edited first): PLL2 on, HSE 8 MHz / M 1 x N 40
+  = 320 MHz, / Q 4 = 80 MHz. FDCAN kernel clock source PLL2Q instead of
+  PLL1Q. PLL2 had been off and nothing else uses it.
+- Nominal bit timing: prescaler 8 (10 MHz tq clock), 1 + 34 + 5 = 40 tq per
+  bit, 250 kbit/s, sample point 87.5 %, SJW 4. Before: prescaler 11,
+  1 + 43 + 6 = 50 tq, 88 %.
+- Generated code: only `Core/Src/fdcan.c` changed (timing values and the
+  PLL2 set-up in `HAL_FDCAN_MspInit`). CubeMX also rewrote five other files
+  with different line endings only; those were restored.
+
+### Loopback build (`CAN_TRANSCEIVER=OFF`), built and flashed with F5
+
+This run was before the timing line below was added. Self-test (excerpt):
+
+```
+n2k | library open, loopback (self-test will run) mode | NAME 0xC0328200FFC00002 | preferred address 22 | library took 2664 B of heap
+n2k T 00:00:00.239 18EEFF16 02 00 C0 FF 00 82 32 C0
+...
+n2k test | 1 address claim at start: address 22 (wanted 22) PASS
+n2k test | 2 answer to request for 60928: 1 claim(s) from 22 PASS
+n2k test | 3 answer to request for 126996: 20 Fast Packet frames (want 20) PASS
+n2k test | 4 answer to request for 130312: 1 NAK(s) (59392) to 50 PASS
+n2k test | 5 heading from 50 received and decoded: yes PASS
+n2k test | 6 address conflict: moved from 22 to 23, claimed 23 PASS
+n2k test | RESULT PASS: 6 passed, 0 failed
+...
+n2k | address 23 | can tx 39 rx 39, tx full 0, fifo lost 0, queue full 0 | TEC 0 REC 0 bus-off 0 | echoes dropped 33 | stack 4124 B | heap 7840 B
+```
+
+Same frames, times and counters as the Phase 2 loopback run. Loopback does
+not check the bit rate against another device; the bus test below does.
+
+### Timing line at start-up
+
+The node now prints the bit timing once at start-up, read back from the
+FDCAN registers and the RCC (`can_bus_get_timing()`).
+
+### Bus build (`CAN_TRANSCEIVER=ON`) with the WeAct
+
+Bus: the Click and the WeAct USB to CAN V2, each with its 120 Ω terminator,
+as on 2026-12-25.
+
+Board alone first (no PC program had the WeAct open, so nothing
+acknowledged its frames). COM10, excerpt:
+
+```
+n2k | library open, normal, transceiver on mode | NAME 0xC0328200FFC00002 | preferred address 22 | library took 2664 B of heap
+n2k | FDCAN1 normal | kernel 80000000 Hz / prescaler 8 | 1 + 34 + 5 = 40 tq | 250000 bit/s | sample point 87.5 % | SJW 4
+n2k T 00:00:00.240 18EEFF16 02 00 C0 FF 00 82 32 C0
+n2k T 00:00:01.067 09F11216 00 00 00 FF 7F FF 7F FC
+...
+n2k T 00:00:14.067 09F11216 0D DD 08 FF 7F FF 7F FC
+n2k | address 22 | can tx 11 rx 0, tx full 0, fifo lost 0, queue full 0 | TEC 128 REC 0 bus-off 0 | echoes dropped 0 | stack 4496 B | heap 7872 B
+```
+
+After 14 s no more `n2k T` lines: unconfirmed, the 16-frame Tx FIFO was
+full with frames nobody acknowledged. TEC 128 (error passive) is what a lone
+node shows; it was the same on 2026-12-25.
+
+Checker on the WeAct (n2k-pc-tools), board left running. A first run
+without `--heartbeat --conflict` passed checks 1 to 6. The full run:
+
+```
+python scripts\n2k_check_node.py --adapter weact --heartbeat --conflict
+checker: WeAct USB to CAN V2 (candleLight, gs_usb index 0), 250000 bit/s
+Answers to the request from address 254: [22]
+Checker claimed address 90, NAME 0x40328200FFC0000A (unique 10, manufacturer 2046, function 130, class 25, instance 0)
+Nodes on the bus (1):
+   22  0xC0328200FFC00002 (unique 2, manufacturer 2046, function 130, class 25, instance 0)
+[PASS] 1 target found (manufacturer 2046, unique number 2): address 22
+[PASS] 2 checker address not contested
+[PASS] 3 Product Information (126996): 134 bytes, model 'h723zg-n2k test node'
+[PASS] 4 transmit list (126464) contains 127250
+[PASS] 5 NAK (59392) for a request for 129025: answers [(1, 129025)]
+Listening 5 s for PGN 127250 from 22 ...
+[PASS] 6 PGN 127250 about once a second, SID counting up: 5 in 5 s, SIDs [153, 154, 155, 156, 157]
+      headings (deg) [153.0, 154.0, 155.0, 156.0, 157.0]
+Waiting up to 65 s for a heartbeat ...
+[PASS] 7 heartbeat (126993): interval 60000 ms
+Checker claims the node's address 22 with its lower NAME ...
+[PASS] 8 node moves to a new address after losing a conflict: claimed 23
+
+RESULT PASS: 8 passed, 0 failed
+```
+
+### Result
+
+FDCAN1 runs from PLL2Q at 80 MHz with 40 tq per bit and an 87.5 % sample
+point. The loopback self-test (6/6) and the checker on a real bus with the
+WeAct (8/8) pass as before. Next: a CAN FD test build.
