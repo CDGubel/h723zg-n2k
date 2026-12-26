@@ -360,6 +360,18 @@ static void n2k_task(void *argument)
             (unsigned long)(NMEA2000.GetDeviceInformation().GetName() & 0xFFFFFFFFu),
             (unsigned)N2K_PREFERRED_ADDRESS,
             (unsigned long)(heap_before - (uint32_t)xPortGetFreeHeapSize()));
+  {
+    /* Read back from the FDCAN registers and the RCC, not from fdcan.c. */
+    can_timing_t t;
+    can_bus_get_timing(&t);
+    rt_printf("n2k | FDCAN1 %s | kernel %lu Hz / prescaler %lu | 1 + %lu + %lu = %lu tq | "
+              "%lu bit/s | sample point %lu.%lu %% | SJW %lu\r\n",
+              t.mode, (unsigned long)t.kernel_hz, (unsigned long)t.prescaler,
+              (unsigned long)t.seg1, (unsigned long)t.seg2,
+              (unsigned long)(1u + t.seg1 + t.seg2), (unsigned long)t.bitrate,
+              (unsigned long)(t.sample_permille / 10u), (unsigned long)(t.sample_permille % 10u),
+              (unsigned long)t.sjw);
+  }
 
   uint32_t t_heading = HAL_GetTick();
   uint32_t t_status  = t_heading;

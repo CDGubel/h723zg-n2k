@@ -178,6 +178,9 @@ Do it in CubeMX, in `h723zg-n2k.ioc`, not by hand in `Core/`. Then:
 2. Look at `git diff`. Check that your `USER CODE` sections are still there
    and that nothing unexpected changed (CubeMX sometimes also updates
    templates, as it did with `stm32h7xx_hal_timebase_tim.c` in Phase 1).
+   CubeMX also rewrites some untouched files with other line endings.
+   `git diff --ignore-cr-at-eol --stat` shows only the real changes;
+   restore the others with `git checkout -- <file>`.
 3. If a new peripheral was added, check that its `MX_..._Init()` call
    appeared in `main()` and its HAL driver file in
    `cmake/stm32cubemx/CMakeLists.txt`.
@@ -401,6 +404,26 @@ Classic CAN, 29-bit IDs, 250 kbit/s, on FDCAN1 (PD0 = RX, PD1 = TX). The
 peripheral set-up (pins, bit timing, Message RAM) is in CubeMX and
 `Core/Src/fdcan.c`. `can_bus.c` starts and uses it, and sets the mode from
 the build option below.
+
+**Clock and bit timing.** FDCAN1 runs from PLL2Q at 80 MHz. PLL2 is used for
+nothing else, so the CPU (550 MHz), the buses and the other peripherals do
+not depend on it. 80 MHz divides exactly into the usual CAN rates (250 k,
+500 k, 1 M, 2 M, 4 M, 5 Mbit/s), which a later CAN FD test needs.
+
+| Setting | Value |
+|---|---|
+| PLL2 | HSE 8 MHz / M 1 x N 40 = 320 MHz, / Q 4 = 80 MHz (P and R outputs not enabled) |
+| Nominal prescaler | 8 (10 MHz time-quantum clock) |
+| Bit | 1 sync + 34 seg1 + 5 seg2 = 40 tq, 250 000 bit/s |
+| Sample point | 87.5 % (the J1939 / NMEA 2000 value) |
+| SJW | 4 |
+
+The node prints these values at start-up, read back from the hardware
+(`n2k | FDCAN1 ... | 1 + 34 + 5 = 40 tq | 250000 bit/s | sample point 87.5 %`).
+The WeAct candleLight adapter uses the same bit shape (10 MHz, 40 tq,
+87.5 %). Until 2026-12-26 FDCAN1 ran from PLL1Q at 137.5 MHz with
+prescaler 11 and 50 tq per bit (88 %). That clock cannot give 2 Mbit/s
+exactly, which is why it was changed.
 
 | Function | Does |
 |---|---|
