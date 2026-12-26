@@ -60,6 +60,7 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
     ${CMAKE_CURRENT_SOURCE_DIR}/App/Src/can_bus.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/App/Src/can_fd_test.c
     ${CMAKE_CURRENT_SOURCE_DIR}/App/Src/can_loopback.c
     ${CMAKE_CURRENT_SOURCE_DIR}/App/Src/cpp_runtime.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/App/Src/NMEA2000_stm32h7.cpp
@@ -101,10 +102,23 @@ else()
     message(STATUS "CAN_TRANSCEIVER=OFF: FDCAN1 internal loopback, transceiver in Stand-by")
 endif()
 
+# CAN FD test, see App/Src/can_fd_test.c. Works with either CAN_TRANSCEIVER.
+#   OFF (default): the NMEA 2000 node, classic CAN 250 kbit/s.
+#   ON:            no NMEA 2000 node. A test task sends 64-byte CAN FD frames
+#                  (500 kbit/s arbitration, 2 Mbit/s data) and echoes the PC's.
+# Switch with  cmake --preset Debug -DCAN_FD_TEST=ON  (or =OFF).
+option(CAN_FD_TEST "CAN FD test task instead of the NMEA 2000 node" OFF)
+if(CAN_FD_TEST)
+    message(STATUS "CAN_FD_TEST=ON: CAN FD test (500 k / 2 Mbit/s), no NMEA 2000 node")
+else()
+    message(STATUS "CAN_FD_TEST=OFF: NMEA 2000 node, classic CAN 250 kbit/s")
+endif()
+
 # Add project symbols (macros)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined symbols
     CAN_TRANSCEIVER=$<BOOL:${CAN_TRANSCEIVER}>
+    CAN_FD_TEST=$<BOOL:${CAN_FD_TEST}>
 )
 
 # Remove wrong libob.a library dependency when using cpp files

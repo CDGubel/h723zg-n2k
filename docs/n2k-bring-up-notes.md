@@ -515,3 +515,79 @@ RESULT PASS: 8 passed, 0 failed
 FDCAN1 runs from PLL2Q at 80 MHz with 40 tq per bit and an 87.5 % sample
 point. The loopback self-test (6/6) and the checker on a real bus with the
 WeAct (8/8) pass as before. Next: a CAN FD test build.
+
+---
+
+## CAN FD test build (2026-12-26)
+
+CMake option `CAN_FD_TEST=ON`: a test task runs instead of the NMEA 2000
+node (see the developer guide, section 8). CAN FD with bit rate switching,
+500 kbit/s arbitration, 2 Mbit/s data, 64-byte frames, transmitter delay
+compensation on.
+
+### Loopback (`CAN_FD_TEST=ON`, `CAN_TRANSCEIVER=OFF`)
+
+COM10, excerpt:
+
+```
+tick 0 | link up | ip 0.0.0.0 | stack 3388 B | heap 12648 B
+fd | FDCAN1 internal loopback | kernel 80000000 Hz | CAN FD on, bit rate switching on
+fd | arbitration: prescaler 2 | 1 + 69 + 10 = 80 tq | 500000 bit/s | sample point 87.5 % | SJW 10
+fd | data:        prescaler 2 | 1 + 14 + 5 = 20 tq | 2000000 bit/s | sample point 75.0 % | SJW 5
+fd | transmitter delay compensation on | offset 28 | filter 0 (kernel clock periods)
+fd T 00:00:01.076 00FD0016 [64] FD BRS #1
+fd R 00:00:01.079 00FD0016 [64] FD BRS #1 data ok
+...
+fd T 00:00:10.082 00FD0016 [64] FD BRS #10
+fd | tx 10 (failed 0) | rx own 9, pc 0, other 0 | not FD 0, no BRS 0, bad data 0 | echoed 0 (failed 0)
+fd | TEC 0 REC 0 bus-off 0 | last error arbitration -, data none | TDCV 30 (375 ns) | tx full 0, fifo lost 0, queue full 0
+fd test | loopback: 10 sent, 9 received back, 0 bad, 0 not FD, 0 without BRS PASS
+fd R 00:00:10.113 00FD0016 [64] FD BRS #10 data ok
+...
+fd | tx 20 (failed 0) | rx own 19, pc 0, other 0 | not FD 0, no BRS 0, bad data 0 | echoed 0 (failed 0)
+fd | TEC 0 REC 0 bus-off 0 | last error arbitration -, data none | TDCV 30 (375 ns) | tx full 0, fifo lost 0, queue full 0
+```
+
+- Every frame came back as FD with BRS, 64 bytes, data intact. "9 of 10"
+  at the check is the frame still in flight; it arrived 30 ms later.
+- `TDCV 30 (375 ns)` was labelled wrongly in this build. RM0468: TDCV is
+  the secondary sample point, measured delay + offset. So 30 = offset 28 +
+  2 kernel clock periods (25 ns) of delay inside the chip. The status line
+  now prints the delay and TDCV separately.
+- About 3 ms from `fd T` to `fd R`: unconfirmed, mostly the time to print
+  the `fd T` line at 115200 baud; a 64-byte frame at these rates is well
+  under 1 ms on the wire.
+- Free heap 12648 B: more than the NMEA 2000 build, which has the library.
+
+### Board alone on the bus (`CAN_FD_TEST=ON`, `CAN_TRANSCEIVER=ON`)
+
+Board, Click and WeAct wired as before; no PC program had the WeAct open, so
+nothing acknowledged the frames. COM10, excerpt:
+
+```
+fd | FDCAN1 normal | kernel 80000000 Hz | CAN FD on, bit rate switching on
+fd | arbitration: prescaler 2 | 1 + 69 + 10 = 80 tq | 500000 bit/s | sample point 87.5 % | SJW 10
+fd | data:        prescaler 2 | 1 + 14 + 5 = 20 tq | 2000000 bit/s | sample point 75.0 % | SJW 5
+fd | transmitter delay compensation on | offset 28 | filter 0 (kernel clock periods)
+fd T 00:00:01.086 00FD0016 [64] FD BRS #1
+...
+fd T 00:00:10.085 00FD0016 [64] FD BRS #10
+fd | tx 10 (failed 0) | rx own 0, pc 0, other 0 | not FD 0, no BRS 0, bad data 0 | echoed 0 (failed 0)
+fd | TEC 128 REC 0 bus-off 0 | last error arbitration -, data ack | TX-to-RX delay 16 (200 ns), TDCV 44 | tx full 0, fifo lost 0, queue full 0
+...
+fd T 00:00:16.077 00FD0016 [64] FD BRS #16
+fd T #17: Tx FIFO full, not sent
+...
+fd | tx 16 (failed 14) | rx own 0, pc 0, other 0 | not FD 0, no BRS 0, bad data 0 | echoed 0 (failed 0)
+fd | TEC 128 REC 0 bus-off 0 | last error arbitration -, data ack | TX-to-RX delay 16 (200 ns), TDCV 44 | tx full 14, fifo lost 0, queue full 0
+```
+
+- TX-to-RX delay through the pins, the TLE9252V and back: 16 kernel clock
+  periods, 200 ns, the same in every status line (loopback: 25 ns). That is
+  40 % of a 500 ns data bit, so transmitter delay compensation is needed at
+  2 Mbit/s. Not yet compared with the TLE9252V datasheet.
+- TEC 128 and an acknowledge error, as expected with no other active node.
+  The error showed as the data-phase code (DLEC), not the arbitration one;
+  unconfirmed why.
+- 16 frames went into the 16-element Tx FIFO, then "Tx FIFO full": the
+  first frame is retried for ever, as in the classic "board alone" run.
