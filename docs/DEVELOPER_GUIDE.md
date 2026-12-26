@@ -86,6 +86,7 @@ message saying so.
 | Release build | `cmake --preset Release` then `cmake --build --preset Release` |
 | Build for the real bus | `cmake --preset Debug -DCAN_TRANSCEIVER=ON`, then build as usual (section 8) |
 | Back to loopback | `cmake --preset Debug -DCAN_TRANSCEIVER=OFF`, then build |
+| CAN FD test build | `cmake --preset Debug -DCAN_FD_TEST=ON` (back: `=OFF`), then build (section 8) |
 | Flash without debugging | task "Flash" (STM32_Programmer_CLI) |
 | Debug | F5, "Debug (ST-LINK)". Builds first, stops at `main` |
 | Attach to a running board | "Attach (ST-LINK)" |
@@ -432,7 +433,9 @@ exactly, which is why it was changed.
 | `int can_bus_send(uint32_t id, const uint8_t *data, uint8_t len)` | Puts one frame in the Tx FIFO (16 deep). Does not wait. 0 = ok, -1 = FIFO full. Safe from several tasks |
 | `int can_bus_receive(can_frame_t *frame, uint32_t timeout_ms)` | Takes the next received frame, waiting up to `timeout_ms` (`0` = do not wait, `osWaitForever` = wait forever). 0 = got one |
 | `void can_bus_get_stats(can_stats_t *s)` | Counters: frames, drops, errors, TEC/REC |
-| `void can_bus_get_timing(can_timing_t *t)` | Bit timing and mode as read back from the hardware |
+| `int can_bus_send_fd(uint32_t id, const uint8_t *data, uint8_t len, uint8_t flags)` | Like `can_bus_send()`, with `CAN_FLAG_FD` / `CAN_FLAG_BRS` and FD lengths (12 ... 64). FD frames only in the `CAN_FD_TEST` build |
+| `void can_bus_get_timing(can_timing_t *t)` | Bit timing (both phases when FD is on) and mode as read back from the hardware |
+| `void can_bus_get_protocol(can_protocol_t *p)` | Last error codes (arbitration and data phase), TDCV and the measured TX-to-RX delay (TDCV - offset). Reading resets the error codes |
 | `uint32_t can_bus_time_us(void)` | Current timestamp counter, 1 µs per count, wraps after about 71.6 minutes |
 
 A received frame:
@@ -441,13 +444,15 @@ A received frame:
 typedef struct {
   uint32_t t_us;     /* timestamp, TIM2 microseconds */
   uint32_t id;       /* 29-bit ID */
-  uint8_t  len;      /* 0..8 */
-  uint8_t  data[8];
+  uint8_t  len;      /* 0..8, or 12/16/20/24/32/48/64 for CAN FD */
+  uint8_t  flags;    /* CAN_FLAG_FD, CAN_FLAG_BRS, CAN_FLAG_ESI; 0 = classic */
+  uint8_t  data[CAN_MAX_DATA];   /* 8, or 64 in the CAN_FD_TEST build */
 } can_frame_t;
 ```
 
 How a frame travels: FDCAN Rx FIFO 0 (32 frames, in hardware) -> RX interrupt
-timestamps it and copies it into a FreeRTOS queue (64 frames) ->
+timestamps it and copies it into a FreeRTOS queue (64 frames; 16 in the
+`CAN_FD_TEST` build) ->
 `can_bus_receive()` in your task.
 
 Things to know:
@@ -479,6 +484,41 @@ configure step prints which one is set.
 The `.ioc` still says internal loopback on purpose: CubeMX regeneration does
 not change the mode, and the default build never sends on a bus. The `n2k |
 library open, ... mode` line on COM10 says which build is running.
+
+**CAN FD test: the `CAN_FD_TEST` build option.** NMEA 2000 is classic CAN
+only, so this is a separate test of the hardware (controller, Click, cable,
+PC adapter) at CAN FD rates. It works with either `CAN_TRANSCEIVER` setting.
+
+| `CAN_FD_TEST` | What runs | FDCAN1 |
+|---|---|---|
+| `OFF` (default) | the NMEA 2000 node | classic CAN, 250 kbit/s (`fdcan.c`) |
+| `ON` | `App/Src/can_fd_test.c` instead of the node | CAN FD with bit rate switching, set in `can_bus_start()` |
+
+FD settings (80 MHz kernel clock, prescaler 2 in both phases, 25 ns per tq):
+
+| Phase | Bit | Rate | Sample point | SJW |
+|---|---|---|---|---|
+| Arbitration | 1 + 69 + 10 = 80 tq | 500 kbit/s | 87.5 % | 10 |
+| Data | 1 + 14 + 5 = 20 tq | 2 Mbit/s | 75 % | 5 |
+
+- Message RAM: 64-byte elements (32 Rx, 16 Tx).
+- Transmitter delay compensation: on, offset 28 kernel clock periods
+  (DataPrescaler x DataTimeSeg1), filter 0.
+
+The test task:
+
+- sends a 64-byte FD frame with bit rate switching, ID `0x00FD0016`, once a
+  second. Bytes 0..3 are a counter, and byte i is counter + i;
+- prints every frame it receives and checks its data;
+- sends every FD frame with ID `0x00FD0032` (the PC) back unchanged as
+  `0x00FD0116`;
+- every 10 s prints counters, TEC/REC, the last error codes of both phases
+  and the measured TX-to-RX delay. The hardware reports TDCV = delay +
+  offset (RM0468); the line shows both;
+- in internal loopback, prints a PASS/FAIL line after 10 s: every frame sent
+  must have come back intact, as FD with bit rate switching.
+
+Only on the bench: never on a bus with real equipment.
 
 **Transceiver wiring.** MikroE CAN FD Click v1.00 (TLE9252V), with Dupont
 wires to the Nucleo. From the MikroE schematic and parts list:

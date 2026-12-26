@@ -1,6 +1,7 @@
 /**
  * @file    can_bus.c
- * @brief   FDCAN1 driver for classic CAN with 29-bit IDs. See can_bus.h.
+ * @brief   FDCAN1 driver: classic CAN with 29-bit IDs, CAN FD in the
+ *          CAN_FD_TEST build. See can_bus.h.
  *
  * Two builds (CMake option CAN_TRANSCEIVER, see CMakeLists.txt):
  *
@@ -10,6 +11,11 @@
  *   ON             FDCAN1 is switched to normal mode here and the
  *                  transceiver is put in Normal mode (EN = NSTB = 1). The
  *                  board then sends on the real bus.
+ *
+ * A second option, CAN_FD_TEST, switches FDCAN1 to CAN FD with bit rate
+ * switching: 500 kbit/s in the arbitration phase, 2 Mbit/s in the data
+ * phase, 64-byte Message RAM elements and transmitter delay compensation.
+ * It works with either CAN_TRANSCEIVER setting.
  *
  * Transceiver: MikroE CAN FD Click (TLE9252V) on the Nucleo's CN9:
  *   PD1 FDCAN1_TX -> TxD   PD0 FDCAN1_RX <- RxD
@@ -26,11 +32,42 @@
 #include "fdcan.h"   /* hfdcan1, configured by CubeMX */
 #include "tim.h"     /* htim2: 1 MHz free-running */
 
-#define RX_QUEUE_LEN  64u   /* frames buffered between the interrupt and the reader */
-
 #ifndef CAN_TRANSCEIVER
 #define CAN_TRANSCEIVER 0
 #endif
+
+/* Frames buffered between the interrupt and the reader. An FD frame is 76
+ * bytes in the queue instead of 20, so the FD build keeps fewer. */
+#if CAN_FD_TEST
+#define RX_QUEUE_LEN  16u
+#else
+#define RX_QUEUE_LEN  64u
+#endif
+
+#if CAN_FD_TEST
+/* CAN FD timing from the 80 MHz kernel clock (PLL2Q). The same prescaler in
+ * both phases (40 MHz, 25 ns per tq), as CiA 601-3 recommends.
+ *   Arbitration: 1 + 69 + 10 = 80 tq -> 500 kbit/s, sample point 87.5 %
+ *   Data:        1 + 14 +  5 = 20 tq -> 2 Mbit/s,  sample point 75 %
+ * SJW = phase segment 2 in both phases. */
+#define FD_NOM_PRESCALER   2u
+#define FD_NOM_SEG1       69u
+#define FD_NOM_SEG2       10u
+#define FD_NOM_SJW        10u
+#define FD_DATA_PRESCALER  2u
+#define FD_DATA_SEG1      14u
+#define FD_DATA_SEG2       5u
+#define FD_DATA_SJW        5u
+/* Transmitter delay compensation: the controller checks its own data-phase
+ * bits at (measured loop delay + offset). Offset = DataPrescaler x
+ * DataTimeSeg1 kernel clock periods, close to the data-phase sample point
+ * (the value ST's FDCAN examples use). */
+#define FD_TDC_OFFSET     (FD_DATA_PRESCALER * FD_DATA_SEG1)
+#define FD_TDC_FILTER      0u
+#endif
+
+/* Data bytes for each DLC code 0..15. */
+static const uint8_t dlc_bytes[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64 };
 
 /* TLE9252V mode pins. Both have pull-downs in the transceiver, so it is in
  * Stand-by until these are driven high. */
@@ -70,12 +107,38 @@ int can_bus_start(void)
 
   xcvr_pins_init();
 
+#if CAN_TRANSCEIVER || CAN_FD_TEST
+  /* fdcan.c (CubeMX) sets classic CAN in internal loopback. HAL_FDCAN_Init()
+   * run again applies the changes below: it clears the TEST/MON/LBCK bits,
+   * sets the frame format and timing, and lays out the Message RAM again.
+   * The peripheral is still in INIT, so nothing has been sent yet. */
 #if CAN_TRANSCEIVER
-  /* fdcan.c (CubeMX) sets internal loopback. HAL_FDCAN_Init() run again
-   * clears the TEST/MON/LBCK bits and applies the new mode; the peripheral
-   * is still in INIT, so nothing has been sent yet. */
   hfdcan1.Init.Mode = FDCAN_MODE_NORMAL;
+#endif
+#if CAN_FD_TEST
+  hfdcan1.Init.FrameFormat          = FDCAN_FRAME_FD_BRS;
+  hfdcan1.Init.NominalPrescaler     = FD_NOM_PRESCALER;
+  hfdcan1.Init.NominalTimeSeg1      = FD_NOM_SEG1;
+  hfdcan1.Init.NominalTimeSeg2      = FD_NOM_SEG2;
+  hfdcan1.Init.NominalSyncJumpWidth = FD_NOM_SJW;
+  hfdcan1.Init.DataPrescaler        = FD_DATA_PRESCALER;
+  hfdcan1.Init.DataTimeSeg1         = FD_DATA_SEG1;
+  hfdcan1.Init.DataTimeSeg2         = FD_DATA_SEG2;
+  hfdcan1.Init.DataSyncJumpWidth    = FD_DATA_SJW;
+  /* 64-byte elements: 18 words each. 32 Rx + 16 Tx + 1 filter = 866 of the
+   * 2560 Message RAM words. */
+  hfdcan1.Init.RxFifo0ElmtSize      = FDCAN_DATA_BYTES_64;
+  hfdcan1.Init.TxElmtSize           = FDCAN_DATA_BYTES_64;
+#endif
   if (HAL_FDCAN_Init(&hfdcan1) != HAL_OK)
+  {
+    return -1;
+  }
+#endif
+
+#if CAN_FD_TEST
+  if ((HAL_FDCAN_ConfigTxDelayCompensation(&hfdcan1, FD_TDC_OFFSET, FD_TDC_FILTER) != HAL_OK) ||
+      (HAL_FDCAN_EnableTxDelayCompensation(&hfdcan1) != HAL_OK))
   {
     return -1;
   }
@@ -144,11 +207,32 @@ int can_bus_start(void)
 
 int can_bus_send(uint32_t id, const uint8_t *data, uint8_t len)
 {
+  return can_bus_send_fd(id, data, len, 0u);
+}
+
+int can_bus_send_fd(uint32_t id, const uint8_t *data, uint8_t len, uint8_t flags)
+{
   FDCAN_TxHeaderTypeDef hdr = {0};
-  uint8_t buf[8] = {0};
+  uint8_t buf[CAN_MAX_DATA] = {0};
+  uint32_t dlc;
   int result = -1;
 
-  if (len > 8u)
+  if (((flags & CAN_FLAG_FD) == 0u) && ((flags & CAN_FLAG_BRS) != 0u))
+  {
+    return -1;                                  /* BRS exists only in FD frames */
+  }
+  if (((flags & CAN_FLAG_FD) != 0u) && (CAN_FD_TEST == 0))
+  {
+    return -1;                                  /* FD is off in this build */
+  }
+  for (dlc = 0u; dlc < 16u; dlc++)
+  {
+    if (dlc_bytes[dlc] == len)
+    {
+      break;
+    }
+  }
+  if ((dlc == 16u) || (len > CAN_MAX_DATA) || (((flags & CAN_FLAG_FD) == 0u) && (len > 8u)))
   {
     return -1;
   }
@@ -160,10 +244,10 @@ int can_bus_send(uint32_t id, const uint8_t *data, uint8_t len)
   hdr.Identifier          = id & 0x1FFFFFFFu;
   hdr.IdType              = FDCAN_EXTENDED_ID;
   hdr.TxFrameType         = FDCAN_DATA_FRAME;
-  hdr.DataLength          = len;              /* FDCAN_DLC_BYTES_n == n for n <= 8 */
+  hdr.DataLength          = dlc;              /* FDCAN_DLC_BYTES_x is the DLC code 0..15 */
   hdr.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
-  hdr.BitRateSwitch       = FDCAN_BRS_OFF;
-  hdr.FDFormat            = FDCAN_CLASSIC_CAN;
+  hdr.BitRateSwitch       = ((flags & CAN_FLAG_BRS) != 0u) ? FDCAN_BRS_ON : FDCAN_BRS_OFF;
+  hdr.FDFormat            = ((flags & CAN_FLAG_FD) != 0u) ? FDCAN_FD_CAN : FDCAN_CLASSIC_CAN;
   hdr.TxEventFifoControl  = FDCAN_NO_TX_EVENTS;
   hdr.MessageMarker       = 0;
 
@@ -235,6 +319,55 @@ void can_bus_get_timing(can_timing_t *t)
   {
     t->mode = "normal";
   }
+
+  t->fd  = ((cccr & FDCAN_CCCR_FDOE) != 0u) ? 1u : 0u;
+  t->brs = ((cccr & FDCAN_CCCR_BRSE) != 0u) ? 1u : 0u;
+  if (t->fd != 0u)
+  {
+    uint32_t dbtp = hfdcan1.Instance->DBTP;
+    uint32_t tdcr = hfdcan1.Instance->TDCR;
+
+    /* DBTP fields hold (value - 1) too. TDCR fields are plain values. */
+    t->data_prescaler = ((dbtp & FDCAN_DBTP_DBRP_Msk)   >> FDCAN_DBTP_DBRP_Pos)   + 1u;
+    t->data_seg1      = ((dbtp & FDCAN_DBTP_DTSEG1_Msk) >> FDCAN_DBTP_DTSEG1_Pos) + 1u;
+    t->data_seg2      = ((dbtp & FDCAN_DBTP_DTSEG2_Msk) >> FDCAN_DBTP_DTSEG2_Pos) + 1u;
+    t->data_sjw       = ((dbtp & FDCAN_DBTP_DSJW_Msk)   >> FDCAN_DBTP_DSJW_Pos)   + 1u;
+    t->tdc            = ((dbtp & FDCAN_DBTP_TDC) != 0u) ? 1u : 0u;
+    t->tdc_offset     = (tdcr & FDCAN_TDCR_TDCO_Msk) >> FDCAN_TDCR_TDCO_Pos;
+    t->tdc_filter     = (tdcr & FDCAN_TDCR_TDCF_Msk) >> FDCAN_TDCR_TDCF_Pos;
+
+    tq_per_bit = 1u + t->data_seg1 + t->data_seg2;
+    t->data_bitrate = t->kernel_hz / (t->data_prescaler * tq_per_bit);
+    t->data_sample_permille = ((1u + t->data_seg1) * 1000u) / tq_per_bit;
+  }
+  else
+  {
+    t->tdc = 0u;
+    t->data_prescaler = t->data_seg1 = t->data_seg2 = t->data_sjw = 0u;
+    t->data_bitrate = t->data_sample_permille = 0u;
+    t->tdc_offset = t->tdc_filter = 0u;
+  }
+}
+
+void can_bus_get_protocol(can_protocol_t *p)
+{
+  uint32_t psr = hfdcan1.Instance->PSR;   /* reading resets LEC and DLEC to 7 */
+
+  p->lec  = (uint8_t)((psr & FDCAN_PSR_LEC_Msk)  >> FDCAN_PSR_LEC_Pos);
+  p->dlec = (uint8_t)((psr & FDCAN_PSR_DLEC_Msk) >> FDCAN_PSR_DLEC_Pos);
+  p->tdcv = (uint8_t)((psr & FDCAN_PSR_TDCV_Msk) >> FDCAN_PSR_TDCV_Pos);
+  {
+    /* RM0468: TDCV is the position of the secondary sample point, i.e. the
+     * measured TX-to-RX delay plus the offset TDCR.TDCO. */
+    uint8_t tdco = (uint8_t)((hfdcan1.Instance->TDCR & FDCAN_TDCR_TDCO_Msk) >> FDCAN_TDCR_TDCO_Pos);
+    p->delay = (p->tdcv >= tdco) ? (uint8_t)(p->tdcv - tdco) : 0u;
+  }
+}
+
+const char *can_bus_error_name(uint8_t code)
+{
+  static const char *const names[8] = { "none", "stuff", "form", "ack", "bit1", "bit0", "crc", "-" };
+  return names[code & 7u];
 }
 
 uint32_t can_bus_time_us(void)
@@ -278,9 +411,30 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
         continue;
       }
 
-      frame.t_us = now;
-      frame.id   = hdr.Identifier;
-      frame.len  = (hdr.DataLength > 8u) ? 8u : (uint8_t)hdr.DataLength;
+      frame.t_us  = now;
+      frame.id    = hdr.Identifier;
+      frame.flags = 0u;
+      if (hdr.FDFormat == FDCAN_FD_CAN)
+      {
+        frame.flags |= CAN_FLAG_FD;
+        frame.len    = dlc_bytes[hdr.DataLength & 0x0Fu];
+      }
+      else
+      {
+        frame.len = (hdr.DataLength > 8u) ? 8u : (uint8_t)hdr.DataLength;
+      }
+      if (hdr.BitRateSwitch == FDCAN_BRS_ON)
+      {
+        frame.flags |= CAN_FLAG_BRS;
+      }
+      if (hdr.ErrorStateIndicator == FDCAN_ESI_PASSIVE)
+      {
+        frame.flags |= CAN_FLAG_ESI;
+      }
+      if (frame.len > CAN_MAX_DATA)
+      {
+        frame.len = CAN_MAX_DATA;   /* FD frame in the classic build: cannot happen, FDOE is off */
+      }
       memcpy(frame.data, raw, sizeof(frame.data));
 
       if (osMessageQueuePut(rx_queue, &frame, 0, 0) == osOK)

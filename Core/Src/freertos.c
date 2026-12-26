@@ -35,6 +35,7 @@
 #include "console.h"
 #include "can_bus.h"
 #include "can_loopback.h"
+#include "can_fd_test.h"
 #include "n2k_node.h"
 
 /* USER CODE END Includes */
@@ -189,7 +190,9 @@ void StartDefaultTask(void *argument)
    * can be printed. */
   if (can_bus_start() == 0)
   {
-#if APP_RUN_N2K_NODE
+#if CAN_FD_TEST
+    can_fd_test_start();      /* CMake option CAN_FD_TEST: no NMEA 2000 node */
+#elif APP_RUN_N2K_NODE
     n2k_node_start();
 #else
     can_loopback_start();
