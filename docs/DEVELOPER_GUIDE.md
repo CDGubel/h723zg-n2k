@@ -112,6 +112,35 @@ Environment traps, all learned the hard way:
 - Ninja does not notice changes to the linker script
   (`STM32H723xG_flash.ld`). Delete the `.elf` after editing it.
 
+### Other tool versions or locations
+
+The command-line build doesn't depend on where the tools are installed: CMake
+finds `arm-none-eabi-gcc`, `cmake` and `ninja` on the PATH, which the
+STM32CubeCLT installer sets up. The VS Code debug files, though, name the
+CubeCLT folder directly, as `C:/ST/STM32CubeCLT_1.22.0/...`:
+
+| File | Settings |
+|---|---|
+| `.vscode/launch.json` | `serverpath`, `stm32cubeprogrammer`, `gdbPath`, `svdFile`, in both configurations ("Debug (ST-LINK)" and "Attach (ST-LINK)") |
+| `.vscode/settings.json` | `cortex-debug.armToolchainPath`, `cortex-debug.gdbPath` |
+
+If CubeCLT is somewhere else, or is another version, replace
+`C:/ST/STM32CubeCLT_1.22.0` in those two files with your own folder. Use
+forward slashes, even on Windows. Then F5 works again. Until then, the
+command-line build and the "Flash" task still work, as long as
+`STM32_Programmer_CLI` is on the PATH.
+
+On Linux or macOS:
+- CubeCLT installs under `/opt/st/` on Linux and `/opt/ST/` on macOS. The
+  `.exe` endings go.
+- The ST-LINK console shows up as `/dev/ttyACM0` (Linux) or
+  `/dev/tty.usbmodem...` (macOS), not COM10.
+- Neither has been tried with this project.
+
+A different CubeCLT version may bring a different gcc. The code was built
+with gcc 14.3.1 (CubeCLT 1.22.0). Check the link step's memory report after
+switching.
+
 ---
 
 ## 3. Where your code goes
@@ -520,8 +549,9 @@ The test task:
 
 Only on the bench: never on a bus with real equipment.
 
-**Transceiver wiring.** MikroE CAN FD Click v1.00 (TLE9252V), with Dupont
-wires to the Nucleo. From the MikroE schematic and parts list:
+**Transceiver wiring.** [MikroE CAN FD Click](https://www.mikroe.com/can-fd-click)
+v1.00 (MIKROE-3933, TLE9252V), with Dupont wires to the Nucleo. From the
+schematic and parts list on MikroE's product page:
 
 | Click pin (mikroBUS label) | TLE9252V | Nucleo |
 |---|---|---|
