@@ -591,3 +591,84 @@ fd | TEC 128 REC 0 bus-off 0 | last error arbitration -, data ack | TX-to-RX del
   unconfirmed why.
 - 16 frames went into the 16-element Tx FIFO, then "Tx FIFO full": the
   first frame is retried for ever, as in the classic "board alone" run.
+
+### Against the WeAct with CAN FD (`CAN_FD_TEST=ON`, `CAN_TRANSCEIVER=ON`)
+
+Bus: the board with the Click and the WeAct USB to CAN V2, 120 Ω at each
+end. PC side: n2k-pc-tools `scripts/can_fd_test.py` (CAN FD support for the
+WeAct added in n2k-pc-tools PR #10). The board was reset a few seconds
+before the run.
+
+The WeAct's own timing (read with `--probe`): 160 MHz clock, arbitration
+prescaler 8, 1 + 34 + 5 = 40 tq, 87.5 %; data prescaler 2, 1 + 29 + 10 =
+40 tq, 75 %. Different tq from the board's, same bit rates and sample
+points.
+
+```
+python scripts\can_fd_test.py --adapter weact --duration 20
+can_fd_test: WeAct USB to CAN V2 (candleLight, gs_usb index 0), 500000 bit/s arbitration, 2000000 bit/s data
+  arbitration: prescaler 8 | 1 + 34 + 5 = 40 tq | sample point 87.5 % | SJW 4
+  data: prescaler 2 | 1 + 29 + 10 = 40 tq | sample point 75.0 % | SJW 10
+board 00FD0016 [64] FD BRS ESI #1 data ok
+board 00FD0016 [64] FD BRS #2 data ok
+...
+board 00FD0016 [64] FD BRS #25 data ok
+
+[PASS] 1 board frames: FD, BRS, 64 bytes, data ok, about 1 per second: 25 good, 0 bad in 20 s, counters [1]..[25], gaps 0
+[PASS] 2 every PC frame echoed back intact (FD, BRS, 64 bytes): sent 98, echoed 98, missing 0, bad 0, send failed 0, round trip median 5.7 ms, max 10.4 ms
+[PASS] 3 no error frames and no other frames: error frames 0, other frames 0
+
+RESULT PASS: 3 passed, 0 failed
+```
+
+- Board to PC: 25 of 25 frames intact. The frames queued before the WeAct
+  was opened went out at the start, hence 25 in 20 s.
+- PC to board and back: 98 of 98 echoes intact.
+- Frame #1 carried ESI: the board was error passive (TEC 128, nobody had
+  acknowledged it yet) when it sent it.
+- Round trip 5.7 ms median: unconfirmed, mostly USB and the board printing
+  its `fd R` line before the echo.
+- COM10 was not recorded for this run.
+
+### Against the PCAN-USB FD with CAN FD, three devices on the bus
+
+A Y cable added the PCAN-USB FD to the bus: board + Click, WeAct, PCAN-USB
+FD. CANH to CANL with everything unplugged: about 65 Ω (two terminators,
+the Click's and the WeAct's; the rest unconfirmed, contacts and leads). The
+WeAct stayed connected but was not opened, so it stayed off the bus.
+
+`can_fd_test.py --adapter pcan-fd --duration 20`: the PCAN-USB FD with the
+board's own timing (80 MHz, prescaler 2, 80 tq / 20 tq), through python-can.
+The board was reset a few seconds before. Result lines:
+
+```
+[PASS] 1 board frames: FD, BRS, 64 bytes, data ok, about 1 per second: 23 good, 0 bad in 20 s, counters [1]..[23], gaps 0
+[PASS] 2 every PC frame echoed back intact (FD, BRS, 64 bytes): sent 98, echoed 98, missing 0, bad 0, send failed 0, round trip median 5.7 ms, max 11.7 ms
+[PASS] 3 no error frames and no other frames: error frames 0, other frames 0
+
+RESULT PASS: 3 passed, 0 failed
+```
+
+Then the WeAct again on the same three-device bus, the PCAN-USB FD
+connected but not opened (`can_fd_test.py --adapter weact --duration 20`,
+board reset a few seconds before). The start of the output was not
+captured; the rest:
+
+```
+board 00FD0016 [64] FD BRS #6 data ok
+...
+board 00FD0016 [64] FD BRS #23 data ok
+
+[PASS] 1 board frames: FD, BRS, 64 bytes, data ok, about 1 per second: 23 good, 0 bad in 20 s, counters [1]..[23], gaps 0
+[PASS] 2 every PC frame echoed back intact (FD, BRS, 64 bytes): sent 98, echoed 98, missing 0, bad 0, send failed 0, round trip median 5.7 ms, max 7.9 ms
+[PASS] 3 no error frames and no other frames: error frames 0, other frames 0
+
+RESULT PASS: 3 passed, 0 failed
+```
+
+### Result
+
+CAN FD works between the board (FDCAN1 + TLE9252V Click) and two different
+adapters, the WeAct (its own 160 MHz timing) and the PCAN-USB FD (the
+board's timing), at 500 kbit/s / 2 Mbit/s with 64-byte frames, in both
+directions, with no errors.
