@@ -672,3 +672,146 @@ CAN FD works between the board (FDCAN1 + TLE9252V Click) and two different
 adapters, the WeAct (its own 160 MHz timing) and the PCAN-USB FD (the
 board's timing), at 500 kbit/s / 2 Mbit/s with 64-byte frames, in both
 directions, with no errors.
+
+## Classic NMEA 2000 run with three devices on the bus (2026-12-27)
+
+Back to the NMEA 2000 node build (`CAN_FD_TEST=OFF`, `CAN_TRANSCEIVER=ON`,
+FDCAN1 at 80 MHz, 250 kbit/s), built and flashed with F5. Same bus as the
+CAN FD runs: board + Click, WeAct, PCAN-USB FD on a Y cable, about 65 Ω.
+For the first time two adapters were open on the bus at once, both in normal
+(acknowledging) mode:
+
+- the WeAct as the sniffer, in one window:
+  `n2k_sniff.py --adapter weact --log captures\three_node.txt`
+- the PCAN-USB FD as the checker, in a second window while the sniffer ran:
+  `n2k_check_node.py --adapter pcan-fd --heartbeat --conflict`
+
+Both scripts are in n2k-pc-tools. COM10 was recorded from about 3 s after
+reset, so the start-up lines (mode and timing) are not in it.
+
+### Checker (PCAN-USB FD)
+
+```
+checker: PCAN-USB FD (device ID 0, classic CAN), 250000 bit/s
+Answers to the request from address 254: [22]
+Checker claimed address 90, NAME 0x40328200FFC0000A (unique 10, manufacturer 2046, function 130, class 25, instance 0)
+Nodes on the bus (1):
+   22  0xC0328200FFC00002 (unique 2, manufacturer 2046, function 130, class 25, instance 0)
+[PASS] 1 target found (manufacturer 2046, unique number 2): address 22
+[PASS] 2 checker address not contested
+      length               134
+      n2k_version          2101
+      product_code         1
+      model_id             h723zg-n2k test node
+      software_version     0.1.0 Dec 27 2026
+      model_version        Nucleo-H723ZG
+      serial_code          H723-0001
+      certification_level  0
+      load_equivalency     1
+[PASS] 3 Product Information (126996): 134 bytes, model 'h723zg-n2k test node'
+      transmit list [59392, 59904, 60160, 60416, 60928, 126208, 126464, 126993, 126996, 126998, 127250]
+      receive list  [59392, 59904, 60160, 60416, 60928, 65240, 126208, 127250]
+[PASS] 4 transmit list (126464) contains 127250
+[PASS] 5 NAK (59392) for a request for 129025: answers [(1, 129025)]
+Listening 5 s for PGN 127250 from 22 ...
+[PASS] 6 PGN 127250 about once a second, SID counting up: 5 in 5 s, SIDs [32, 33, 34, 35, 36]
+      headings (deg) [32.0, 33.0, 34.0, 35.0, 36.0]
+Waiting up to 65 s for a heartbeat ...
+[PASS] 7 heartbeat (126993): interval 60000 ms
+Checker claims the node's address 22 with its lower NAME ...
+[PASS] 8 node moves to a new address after losing a conflict: claimed 23
+
+RESULT PASS: 8 passed, 0 failed
+```
+
+### Sniffer log (WeAct)
+
+`captures\three_node.txt` in n2k-pc-tools, YD RAW: 144 frames from
+12:11:15.659 to 12:12:44.461. The sniffer's own summary line was not
+recorded, and YD RAW holds only data frames, so this log does not show
+the error-frame count. Taken from the log:
+
+| Time | Frames | What |
+|---|---|---|
+| 12:11:15.659 to .664 | `18EEFF16`, 12 × `09F11216`, `1DF01116` | The board's backlog going out as soon as the WeAct opened: address claim, heading SIDs 0 to 11, heartbeat |
+| 12:11:16.433 onwards | `09F11216` | Heading once a second |
+| 12:11:32.241 / .245 | `18EAFFFE`, `18EEFF16` | Request for Address Claim from 254; the board answers 4 ms later |
+| 12:11:33.742 | `18EEFF5A` | The checker claims 90 |
+| 12:11:33.992 / .997 | `18EAFF5A`, `18EEFF16` | The checker's request; the board answers 5 ms later |
+| 12:11:35.493 to .647 | `18EA165A` × 3, `19EE5A16`, `19F01416`, `18E85A16` | Requests for 126996, 126464, 129025; Product Information and the PGN lists as Fast Packet; NAK for 129025 10 ms after its request |
+| 12:12:13.639 | `1DF01116` | Heartbeat |
+| 12:12:13.642 | `18EEFF16` with NAME ending `40` | The checker claims 22 with its lower NAME |
+| 12:12:13.649 | `18EEFF17` | The board claims 23, 7 ms later |
+| 12:12:14.461 onwards | `09F11217` | Heading from 23, SID 70 onwards |
+
+- Heading: 101 frames, SIDs 0 to 100. None missing and no gap over 1.2 s
+  between frames, across the address change.
+- The backlog was 12 headings this time, not the 53 plus lost SIDs seen on
+  2026-12-25. The board had run alone for only about 12 s after flashing,
+  so its transmit queue never filled.
+- The two heartbeats in the log are 58 s apart, not 60. COM10 explains it
+  (below): the board sent them exactly 60 s apart, and the first one waited
+  in the queue until the WeAct opened.
+
+### Board console (COM10)
+
+The `tick`, `blink` and heading `T` lines are left out here. The board's
+times count from reset, which was at about 12:11:03.39 PC time: its second
+heartbeat, 00:01:10.245, is 12:12:13.639 in the sniffer log.
+
+```
+n2k | address 22 | can tx 11 rx 0, tx full 0, fifo lost 0, queue full 0 | TEC 128 REC 0 bus-off 0 | echoes dropped 0 | stack 4496 B | heap 7872 B
+n2k T 00:00:10.245 1DF01116 60 EA 00 FF FF FF FF FF
+n2k | address 22 | can tx 22 rx 0, tx full 0, fifo lost 0, queue full 0 | TEC 106 REC 0 bus-off 0 | echoes dropped 0 | stack 4496 B | heap 7872 B
+n2k R 00:00:28.869 18EAFFFE 00 EE 00
+n2k T 00:00:28.872 18EEFF16 02 00 C0 FF 00 82 32 C0
+n2k rx | PGN 59904 from 254 to 255, 3 bytes
+n2k | address 22 | can tx 33 rx 1, tx full 0, fifo lost 0, queue full 0 | TEC 95 REC 0 bus-off 0 | echoes dropped 0 | stack 4272 B | heap 7872 B
+n2k R 00:00:30.369 18EEFF5A 0A 00 C0 FF 00 82 32 40
+n2k rx | PGN 60928 from 90 to 255, 8 bytes
+n2k R 00:00:30.619 18EAFF5A 00 EE 00
+n2k T 00:00:30.622 18EEFF16 02 00 C0 FF 00 82 32 C0
+n2k rx | PGN 59904 from 90 to 255, 3 bytes
+n2k R 00:00:32.119 18EA165A 14 F0 01
+n2k T 00:00:32.122 19F01416 00 86 35 08 01 00 68 37
+...   (20 frames of Product Information, 4.6 to 4.9 ms apart)
+n2k T 00:00:32.211 19F01416 13 00 01 FF FF FF FF FF
+n2k rx | PGN 59904 from 90 to 22, 3 bytes
+n2k R 00:00:32.219 18EA165A 00 EE 01
+n2k T 00:00:32.222 19EE5A16 00 22 00 00 E8 00 00 EA
+...   (5 frames of the transmit list, then 4 of the receive list)
+n2k T 00:00:32.260 19EE5A16 23 ED 01 12 F1 01 FF FF
+n2k rx | PGN 59904 from 90 to 22, 3 bytes
+n2k R 00:00:32.268 18EA165A 01 F8 01
+n2k T 00:00:32.272 18E85A16 01 FF FF FF FF 01 F8 01
+n2k rx | PGN 59904 from 90 to 22, 3 bytes
+n2k | address 22 | can tx 74 rx 6, tx full 0, fifo lost 0, queue full 0 | TEC 54 REC 0 bus-off 0 | echoes dropped 0 | stack 4132 B | heap 7840 B
+n2k | address 22 | can tx 84 rx 6, tx full 0, fifo lost 0, queue full 0 | TEC 44 REC 0 bus-off 0 | echoes dropped 0 | stack 4132 B | heap 7840 B
+n2k | address 22 | can tx 94 rx 6, tx full 0, fifo lost 0, queue full 0 | TEC 34 REC 0 bus-off 0 | echoes dropped 0 | stack 4132 B | heap 7840 B
+n2k | address 22 | can tx 104 rx 6, tx full 0, fifo lost 0, queue full 0 | TEC 24 REC 0 bus-off 0 | echoes dropped 0 | stack 4132 B | heap 7840 B
+n2k T 00:01:10.245 1DF01116 60 EA 01 FF FF FF FF FF
+n2k R 00:01:10.250 18EEFF16 0A 00 C0 FF 00 82 32 40
+n2k T 00:01:10.254 18EEFF17 02 00 C0 FF 00 82 32 C0
+n2k rx | PGN 60928 from 22 to 255, 8 bytes
+n2k | address changed to 23
+n2k | address 23 | can tx 116 rx 7, tx full 0, fifo lost 0, queue full 0 | TEC 12 REC 0 bus-off 0 | echoes dropped 0 | stack 4132 B | heap 7840 B
+n2k | address 23 | can tx 126 rx 7, tx full 0, fifo lost 0, queue full 0 | TEC 2 REC 0 bus-off 0 | echoes dropped 0 | stack 4132 B | heap 7840 B
+n2k | address 23 | can tx 136 rx 7, tx full 0, fifo lost 0, queue full 0 | TEC 0 REC 0 bus-off 0 | echoes dropped 0 | stack 4132 B | heap 7840 B
+```
+
+- Heartbeats at 00:00:10.245 and 00:01:10.245: exactly 60 s apart. The
+  first one was queued at about 12:11:13.6 PC time while nobody acknowledged,
+  and reached the bus with the backlog at 12:11:15.663.
+- The board answers each request 3 to 4 ms after it is received.
+- TEC 128 at 10 s (error passive, nobody acknowledging yet), then down 1 for
+  each frame sent, reaching 0 at 1:40. REC stayed 0.
+- `tx full 0, fifo lost 0, queue full 0` and `bus-off 0` throughout.
+- `rx 7`: the 7 frames the node took in (the requests from 254 and 90, the
+  checker's claim of 90, its 3 requests to 22, and its claim of 22).
+
+### Result
+
+The node build passes all 8 checks with three devices on the bus and two
+adapters acknowledging at once. The WeAct sniffer saw every frame of the
+checker's run with no missing heading SIDs. The board's console agrees
+frame for frame, and shows no transmit or receive losses.
