@@ -159,11 +159,12 @@ go back.
 
 ## Origin
 
-Started as a copy of
-[h723zg-blinky](https://github.com/CDGubel/h723zg-blinky) at commit
-`e646796`: the STM32H723ZG at 550 MHz, FreeRTOS, lwIP Ethernet, USB CDC, and
-`printf` over the ST-LINK virtual COM port. Built with CMake + Ninja presets
-and STM32CubeCLT 1.22.0.
+Started as a copy of h723zg-blinky, a private template repository, at its
+commit `e646796`: the STM32H723ZG at 550 MHz, FreeRTOS, lwIP Ethernet, USB
+CDC, and `printf` over the ST-LINK virtual COM port. Built with CMake + Ninja
+presets and STM32CubeCLT 1.22.0. Everything this project needs from it is in
+this repository, including its two docs, `docs/bring-up-notes.md` and
+`docs/peripheral-roadmap.md`.
 
 ## Licence
 
