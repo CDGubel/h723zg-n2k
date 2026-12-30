@@ -21,8 +21,9 @@ marketed as "NMEA 2000 certified".
 
 ## 2. Starting point: the h723zg-blinky template
 
-`C:\STM32\projects\h723zg-blinky` (GitHub `CDGubel/h723zg-blinky`, last commit
-`e646796`) is a working, documented project. **Read its two docs first**:
+`C:\STM32\projects\h723zg-blinky` (GitHub `CDGubel/h723zg-blinky`, a private
+repository; last commit `e646796`) is a working, documented project. **Read
+its two docs first**:
 
 - `docs/bring-up-notes.md`: toolchain, the four faults found during bring-up,
   caches and MPU, debugging techniques.
